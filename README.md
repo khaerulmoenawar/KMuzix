@@ -1,28 +1,29 @@
-# SongPulse — Guess the Song from 0.1 Seconds
+# SongPulse — Guess the Song from 0.1s & Real-Time Online Versus
 
-A studio-grade progressive audio music quiz inspired by `songspot.net` — built with pure HTML5, Vanilla CSS, ES Modules, and a sample-accurate Web Audio API engine. No API keys, no Spotify/Apple Music subscription, and no build step required.
+A studio-grade progressive audio music quiz inspired by `songspot.net`, expanded with **real-time WebRTC P2P online multiplayer (1v1 Duels & 2–16 Player Party Rooms)**, AI Rival sparring, ELO rank tiers, and a 494-track verified Global + Indonesian + K-Pop catalog. Built with pure HTML5, Vanilla CSS, ES Modules, and Web Audio API — **zero backend, zero API keys, zero subscription required**.
 
 ## Highlights
 
-- **0.1s Progressive Clue Ladder**: `0.1s` (Instinct) → `0.5s` (Texture) → `2s` (Rhythm) → `8s` (Melody) → `15s` (Full Clue) with a true proportional timeline and live decoded PCM waveform.
-- **Sample-Accurate Web Audio Engine**: Uses `AudioContext.decodeAudioData()` + micro-fade anti-click envelopes, real **Smart Cue** RMS onset detection (so 0.1s clips never play dead silence), real-time 60fps radial FFT visualizer, and audio-reactive overhead spotlight.
-- **494 Verified Studio Tracks + Live Search**: Global Hits (`1960s–2020s`), **Indonesian Pop / Rock / Indie / Nostalgia**, **K-Pop**, Featured Artists, plus **Custom Any Artist Mode** that builds a live playable quiz for literally any artist via Apple Music's public catalog.
-- **5 Complete Game Modes**:
-  - **Unlimited (Practice)**: Difficulty tiers (`Easy` to `Impossible`), Region, Genre, Era, Featured Artist, Custom Any Artist, and customizable active clue stages ("Guess After").
-  - **Daily 5**: Deterministic UTC 5-song ladder (`Easy → Impossible`, up to `6,000 pts`), reset countdown, streak tracking, and local Hall of Fame.
-  - **Daily Archive**: Replay past UTC Daily 5 challenges freely without touching your official streak.
-  - **Endless Survival**: 3 lives, escalating difficulty, combo multipliers, and personal-best tracking.
-  - **Party Mode**: Local pass-and-play multiplayer for 2–8 players with turn handoff gate and 3-tier Podium celebration.
-- **Creator & Studio Controls**: Real vs Simple Spotlight, Wide vs **Tight (TikTok/Reels/Shorts)** layout, Studio vs Arcade console styles, Dark & Daylight themes, Bilingual **Bahasa Indonesia & English** 1-click toggle, Friend Challenge links (`#c=...`), and downloadable 1080×1350 PNG Share Cards.
+- **Real-Time Online Multiplayer (WebRTC P2P via PeerJS)**:
+  - **1v1 Head-to-Head Duels** & **Online Party Rooms (2–16 players)** with instant 6-character room codes & deep-link invites (`#room=XXXXXX`).
+  - **3 Online Rulesets**:
+    - **Speed Race**: Same song, own pace (`0.1s → 15s`), speed + first-solve bonus, and tense 8-second sudden countdown when the first player locks in.
+    - **First-to-Buzz**: Synchronized clue progression for everyone — fastest correct ear steals the round immediately.
+    - **Knockout Royale**: 2 lives each; miss a song and lose a heart until the last ear standing takes the trophy.
+  - **Anti-Spoiler Host Authority**: Song titles & artwork are never transmitted to guests until the round finishes. Includes synchronized audio pre-buffering, `3-2-1` countdown, clock offset sync, live typing/stage telemetry, latency ping, floating emoji reactions (`🔥 ⚡ 😱 💀 👏`), 3-tier Podium, **ELO rating progression**, and 1-click Rematch.
+  - **AI Rival 1v1 Sparring**: Practice real-time 1v1 Versus instantly against *DJ Santai* (920 ELO), *Vinyl Hunter* (1260 ELO), or *0.1s Cyborg* (1620 ELO).
+- **0.1s Progressive Studio Audio Engine**:
+  - Sample-accurate `0.1s → 0.5s → 2s → 8s → 15s` slicing via `AudioContext.decodeAudioData()` with anti-click micro-envelopes.
+  - Real **Smart Cue** RMS onset detection (zero silent 0.1s openings), 72-bar decoded PCM waveform, 60fps radial FFT visualizer + sweeping circular progress arc, shockwave ripple, and audio-reactive overhead spotlight.
+- **494 Verified Studio Tracks + Custom Any Artist Live Mode**:
+  - Global Hits (`1960s–2020s`), **134+ Indonesian Classics & Indie Hits**, **K-Pop**, 1-click **Quick Mix Presets**, plus **Any Artist Mode** building live studio quizzes for any musician via Apple Music's public catalog.
+- **Complete Solo & Social Suite**:
+  - **Unlimited (Practice)**, **Daily 5** (deterministic UTC 5-tier ladder up to `6,000 pts` + local Hall of Fame), **Daily Archive**, **Endless Survival (3 lives)**, **Local Pass & Play (1 Screen)**, **Bilingual ID/EN 1-click switch**, **Tight TikTok/Shorts Layout**, **Studio vs Arcade** styles, **Dark & Daylight** themes, encrypted **Challenge a Friend** links (`#c=...`), and downloadable **1080×1350 PNG Share Cards**.
 
 ## Run Locally
 
-Because the app uses native ES Modules (`<script type="module">`), serve the folder with any static HTTP server:
-
 ```bash
-npx serve .
-# or
 python3 -m http.server 8080
 ```
 
-Then open `http://localhost:8080` in your browser.
+Then open `http://localhost:8080` in your browser (or deploy directly as a static site on GitHub Pages, Netlify, or Vercel).

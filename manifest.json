@@ -1,0 +1,10 @@
+{
+  "name": "SongPulse — Guess the Song from 0.1s",
+  "short_name": "SongPulse",
+  "description": "Progressive 0.1s music quiz with Online 1v1 Versus, Party Rooms, Daily 5, Survival & Custom Any Artist.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#131211",
+  "theme_color": "#131211",
+  "orientation": "portrait-primary"
+}

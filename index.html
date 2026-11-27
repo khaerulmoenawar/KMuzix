@@ -3,12 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>SongPulse — Tebak Lagu dari 0,1 Detik | Guess the Song Music Quiz</title>
-  <meta name="description" content="Game tebak lagu mulai dari cuplikan 0,1 detik. Main bebas tanpa batas, tantangan Harian 5, Arsip, Survival, Mode Mabar, serta cari artis apa saja dari seluruh dunia — gratis tanpa akun.">
+  <title>SongPulse — Tebak Lagu 0,1 Detik &amp; Online Versus | Music Quiz</title>
+  <meta name="description" content="Game tebak lagu mulai dari cuplikan 0,1 detik dengan Online 1v1 Versus, Party Room hingga 16 pemain, Harian 5, Arsip, Survival, &amp; mode Artis Bebas — gratis tanpa akun.">
   <meta name="theme-color" content="#131211">
-  <meta property="og:title" content="SongPulse — Guess the Song from 0.1 Seconds">
-  <meta property="og:description" content="Listen to 0.1s of a real track, identify it before the hook gives it away. Global hits, Indonesian favorites, K-Pop & custom artist quizzes.">
+  <meta property="og:title" content="SongPulse — Guess the Song from 0.1s &amp; Online Versus">
+  <meta property="og:description" content="Listen to 0.1s of a real track, duel friends live online in 1v1 or Party Rooms, or grind 494+ Global, Indo &amp; K-Pop tracks.">
   <meta property="og:type" content="website">
+  <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23161412'/%3E%3Ccircle cx='32' cy='32' r='22' fill='none' stroke='%23f5a623' stroke-width='3' opacity='0.28'/%3E%3Crect x='18' y='26' width='4.5' height='12' rx='2.25' fill='%23f5a623'/%3E%3Crect x='25.5' y='17' width='4.5' height='30' rx='2.25' fill='%23f5a623'/%3E%3Crect x='33.5' y='22' width='4.5' height='20' rx='2.25' fill='%23f3efe9'/%3E%3Crect x='41.5' y='28' width='4.5' height='8' rx='2.25' fill='%23f5a623'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -23,8 +24,9 @@
     <div class="grain-overlay"></div>
   </div>
 
-  <!-- Confetti Canvas (only activates on Victory) -->
+  <!-- Confetti & Floating Reactions Layers -->
   <canvas id="confettiCanvas" class="confetti-canvas" aria-hidden="true"></canvas>
+  <div id="floatingReactions" class="floating-reactions" aria-hidden="true"></div>
 
   <!-- Main App Shell -->
   <div id="appShell" class="app-shell">
@@ -39,7 +41,7 @@
         </button>
       </div>
 
-      <!-- Mode Switcher -->
+      <!-- Mode Switcher (5 Crisp Pills) -->
       <nav class="mode-nav" aria-label="Game modes">
         <button id="navUnlimited" class="mode-tab active" data-mode="unlimited" type="button">
           <span data-i18n="navUnlimited">Bebas</span>
@@ -54,8 +56,9 @@
         <button id="navSurvival" class="mode-tab" data-mode="survival" type="button">
           <span data-i18n="navSurvival">Survival</span>
         </button>
-        <button id="navParty" class="mode-tab" data-mode="party" type="button">
-          <span data-i18n="navParty">Mabar</span>
+        <button id="navVersus" class="mode-tab mode-tab-vs" data-mode="versus" type="button">
+          <span id="onlineLiveDot" class="tab-dot online-dot hidden" aria-hidden="true"></span>
+          <span data-i18n="navVersus">Online VS</span>
         </button>
       </nav>
 
@@ -105,7 +108,6 @@
           <h1 class="panel-title" data-i18n="dailyTitle">Harian 5</h1>
           <p class="panel-subtitle" data-i18n="dailySubtitle">5 lagu yang sama untuk semua pemain setiap hari (UTC) — dari Mudah sampai Mustahil.</p>
 
-          <!-- 5 Stepper Indicators -->
           <div id="dailyLobbySlots" class="daily-slots-row"></div>
 
           <div class="daily-meta-strip">
@@ -119,7 +121,6 @@
             </div>
           </div>
 
-          <!-- Completed Daily Summary Breakdown -->
           <div id="dailyCompleteBox" class="daily-complete-box hidden">
             <div id="dailyBreakdownList" class="breakdown-list"></div>
             <div id="dailyNickRow" class="nick-save-row">
@@ -138,7 +139,6 @@
             <button id="dailyQuickArchiveBtn" class="btn btn-ghost" type="button" data-i18n="navArchive">Arsip</button>
           </div>
 
-          <!-- Local Hall of Fame -->
           <div id="dailyLeaderboardWrap" class="leaderboard-wrap hidden">
             <h2 class="section-mini-title" data-i18n="dailyLeaderboardTitle">Papan Skor Lokal</h2>
             <ol id="dailyLeaderboardList" class="leaderboard-list"></ol>
@@ -190,62 +190,237 @@
         </div>
       </section>
 
-      <!-- ============ VIEW: PARTY MODE SETUP / PODIUM ============ -->
-      <section id="partyView" class="panel-view hidden" aria-label="Party Mode">
-        <div class="console-card wide-panel">
-          <div class="panel-eyebrow">
-            <span class="mono-tag">LOCAL MULTIPLAYER · 2–8 PLAYERS</span>
-          </div>
-          <h1 id="partyHeading" class="panel-title" data-i18n="partyTitle">Mode Mabar (Party)</h1>
-          <p id="partySubtitle" class="panel-subtitle" data-i18n="partySubtitle">Main bergantian bareng 2–8 teman di satu layar atau screen-share.</p>
+      <!-- ============ VIEW: ONLINE VERSUS & MULTIPLAYER HUB ============ -->
+      <section id="versusView" class="panel-view hidden" aria-label="Online Versus & Multiplayer">
+        <div class="console-card wide-panel vs-hub-card">
+          <!-- Sub-Tabs (Hidden when actively inside an online lobby/podium) -->
+          <div id="vsSubTabsWrap" class="vs-subtabs-wrap">
+            <div class="panel-eyebrow">
+              <span class="mono-tag">REAL-TIME P2P · 1v1 &amp; ROOMS</span>
+              <span id="vsRankPill" class="rank-pill mono">◈ Silver · 1000 ELO</span>
+            </div>
+            <h1 class="panel-title" data-i18n="vsHubTitle">Online Versus &amp; Mabar</h1>
+            <p class="panel-subtitle" data-i18n="vsHubSubtitle">Room real-time via WebRTC P2P — duel 1v1, mabar hingga 16 teman online, atau tanding melawan AI Rival.</p>
 
-          <!-- Party Setup Form -->
-          <div id="partySetupBox" class="party-setup">
-            <div class="form-group">
-              <label class="field-label" data-i18n="partyPlayersLabel">Daftar Pemain (2–8)</label>
-              <div id="partyPlayersInputs" class="party-players-list"></div>
-              <button id="addPartyPlayerBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="partyAddPlayer">+ Tambah pemain</button>
+            <div class="seg-group vs-subtabs" id="vsSubTabs">
+              <button type="button" class="seg-btn active" data-vstab="online" data-i18n="vsTabOnline">Arena Online</button>
+              <button type="button" class="seg-btn" data-vstab="ai" data-i18n="vsTabAi">Duel vs AI</button>
+              <button type="button" class="seg-btn" data-vstab="local" data-i18n="vsTabLocal">Lokal (1 Layar)</button>
             </div>
 
-            <div class="party-options-grid">
-              <div class="form-group">
-                <label class="field-label" data-i18n="partyRoundsLabel">Jumlah Ronde</label>
-                <div class="seg-group" id="partyRoundsSeg">
-                  <button type="button" class="seg-btn active" data-rounds="3">3</button>
-                  <button type="button" class="seg-btn" data-rounds="5">5</button>
-                  <button type="button" class="seg-btn" data-rounds="8">8</button>
-                </div>
+            <!-- Stage Identity Strip (Shared for Online & AI) -->
+            <div id="vsProfileStrip" class="vs-profile-strip">
+              <div class="profile-avatar-picker" id="avatarPicker"></div>
+              <input id="vsNicknameInput" class="profile-name-input" type="text" maxlength="18" autocomplete="off" data-i18n-placeholder="vsNamePlaceholder" placeholder="Tulis nama panggungmu...">
+            </div>
+          </div>
+
+          <!-- TAB 1A: ONLINE CREATE / JOIN LANDING -->
+          <div id="onlineLandingBox" class="online-landing-grid">
+            <!-- Create Card -->
+            <div class="online-box">
+              <h2 class="online-box-title" data-i18n="vsCreateTitle">Buat Room Online</h2>
+              <p class="online-box-desc" data-i18n="vsCreateDesc">Buka Duel 1v1 atau Party Room (2–16 pemain) lalu undang teman pakai link atau kode 6 huruf.</p>
+              <div class="seg-group" id="vsFormatSeg">
+                <button type="button" class="seg-btn active" data-format="duel" data-i18n="vsFormatDuel">Duel 1v1</button>
+                <button type="button" class="seg-btn" data-format="room" data-i18n="vsFormatRoom">Party Room (2–16)</button>
               </div>
-              <div class="form-group">
-                <label class="field-label" data-i18n="regAll">Wilayah</label>
-                <select id="partyRegionSelect" class="studio-select">
+              <button id="createOnlineRoomBtn" class="btn btn-primary btn-lg" type="button" data-i18n="vsCreateBtn">Buat Room</button>
+            </div>
+
+            <!-- Join Card -->
+            <div class="online-box">
+              <h2 class="online-box-title" data-i18n="vsJoinTitle">Gabung ke Room</h2>
+              <p class="online-box-desc" data-i18n="vsJoinDesc">Masukkan kode 6 karakter atau tempel link undangan dari temanmu.</p>
+              <form id="joinOnlineForm" class="join-room-form">
+                <input id="joinCodeInput" class="room-code-input mono" type="text" maxlength="80" autocomplete="off" data-i18n-placeholder="vsJoinPlaceholder" placeholder="Kode room (mis. K7M4P2)">
+                <button id="joinOnlineRoomBtn" class="btn btn-secondary btn-lg" type="submit" data-i18n="vsJoinBtn">Gabung Room</button>
+              </form>
+              <div id="onlineConnectStatus" class="online-status-msg"></div>
+            </div>
+          </div>
+
+          <!-- TAB 1B: LIVE ONLINE ROOM LOBBY -->
+          <div id="onlineLobbyBox" class="online-lobby hidden">
+            <div class="lobby-header-bar">
+              <div class="lobby-code-block">
+                <span class="lobby-code-label mono" data-i18n="vsLobbyCodeLabel">KODE ROOM</span>
+                <strong id="lobbyCodeDisplay" class="lobby-code-val mono">------</strong>
+              </div>
+              <div class="lobby-header-actions">
+                <button id="copyRoomLinkBtn" class="btn btn-primary btn-sm" type="button" data-i18n="vsCopyLink">Salin Link Undangan</button>
+                <button id="copyRoomCodeBtn" class="btn btn-secondary btn-sm" type="button" data-i18n="vsCopyCode">Salin Kode</button>
+                <button id="leaveOnlineRoomBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="vsLeaveRoom">Keluar</button>
+              </div>
+            </div>
+
+            <!-- Live Connected Players -->
+            <div class="lobby-section">
+              <div class="lobby-section-head">
+                <h3 class="section-mini-title" data-i18n="vsPlayersTitle">Pemain di Room</h3>
+                <span id="lobbyPlayerCount" class="mono-tag">1 / 2</span>
+              </div>
+              <div id="lobbyPlayersGrid" class="lobby-players-grid"></div>
+            </div>
+
+            <!-- Match Ruleset & Pool Config (Editable by Host, Visible to Guest) -->
+            <div class="lobby-section">
+              <h3 class="section-mini-title" data-i18n="vsRulesetLabel">Mode Pertandingan</h3>
+              <div id="lobbyRulesetGrid" class="ruleset-grid">
+                <button type="button" class="ruleset-card active" data-ruleset="race">
+                  <strong data-i18n="vsRuleRace">Balapan Cepat</strong>
+                  <span data-i18n="vsRuleRaceDesc">Lagu sama, bebas atur tempo (0,1d→15d). Penebak pertama memicu 8d!</span>
+                </button>
+                <button type="button" class="ruleset-card" data-ruleset="buzz">
+                  <strong data-i18n="vsRuleBuzz">Rebutan (1 Pemenang)</strong>
+                  <span data-i18n="vsRuleBuzzDesc">Durasi terbuka serentak. Tercepat menebak langsung menang ronde!</span>
+                </button>
+                <button type="button" class="ruleset-card" data-ruleset="knockout">
+                  <strong data-i18n="vsRuleKnockout">Eliminasi Royale</strong>
+                  <span data-i18n="vsRuleKnockoutDesc">2 nyawa masing-masing. Gagal = hilang 1 nyawa. Terakhir bertahan juara!</span>
+                </button>
+              </div>
+
+              <div id="lobbyConfigSelectors" class="lobby-config-row">
+                <select id="vsRoundsSelect" class="studio-select" aria-label="Rounds">
+                  <option value="5">5 Ronde</option>
+                  <option value="7">7 Ronde</option>
+                  <option value="10">10 Ronde</option>
+                </select>
+                <select id="vsTimerSelect" class="studio-select" aria-label="Timer">
+                  <option value="20">20s / ronde</option>
+                  <option value="30" selected>30s / ronde</option>
+                  <option value="45">45s / ronde</option>
+                </select>
+                <select id="vsRegionSelect" class="studio-select" aria-label="Region">
                   <option value="all" data-i18n="regAll">Semua wilayah</option>
                   <option value="indonesia" data-i18n="regIndonesia">Indonesia</option>
                   <option value="global" data-i18n="regGlobal">Global</option>
                   <option value="kpop" data-i18n="regKpop">K-Pop</option>
                 </select>
+                <select id="vsDiffSelect" class="studio-select" aria-label="Difficulty">
+                  <option value="all" data-i18n="diffAny">Semua level</option>
+                  <option value="easy" data-i18n="diffEasy">Mudah</option>
+                  <option value="medium" data-i18n="diffMedium">Sedang</option>
+                  <option value="hard" data-i18n="diffHard">Sulit</option>
+                </select>
               </div>
             </div>
 
-            <div class="action-row">
-              <button id="startPartyBtn" class="btn btn-primary btn-lg" type="button" data-i18n="partyStart">Mulai Mabar</button>
+            <div class="lobby-footer-cta">
+              <button id="startOnlineMatchBtn" class="btn btn-primary btn-lg" type="button" data-i18n="vsStartMatch">Mulai Pertandingan</button>
+              <button id="guestReadyBtn" class="btn btn-primary btn-lg hidden" type="button" data-i18n="vsReadyBtn">Siap Main</button>
+              <p id="lobbyFooterHint" class="lobby-hint"></p>
             </div>
           </div>
 
-          <!-- Party Pass-the-Device Gate -->
-          <div id="partyGateBox" class="party-gate hidden">
-            <div id="partyGateAvatar" class="party-gate-avatar"></div>
-            <h2 id="partyGateTitle" class="party-gate-title"></h2>
-            <div id="partyGateScoreboard" class="party-mini-scores"></div>
-            <button id="partyReadyBtn" class="btn btn-primary btn-lg" type="button" data-i18n="partyImReady">Saya Siap!</button>
+          <!-- TAB 1C: ONLINE / AI MATCH FINISHED PODIUM -->
+          <div id="vsFinishedBox" class="vs-finished-box hidden">
+            <div class="panel-eyebrow">
+              <span id="vsFinishedEyebrow" class="mono-tag">MATCH COMPLETE</span>
+              <span id="vsEloDeltaBadge" class="rank-pill mono hidden"></span>
+            </div>
+            <h2 id="vsFinishedTitle" class="panel-title"></h2>
+            <p id="vsFinishedSubtitle" class="panel-subtitle"></p>
+
+            <div id="vsPodiumStage" class="podium-stage"></div>
+            <ol id="vsFinalStandings" class="leaderboard-list"></ol>
+            <div id="vsMatchHistoryList" class="breakdown-list"></div>
+
+            <div class="action-row">
+              <button id="vsRematchBtn" class="btn btn-primary btn-lg" type="button" data-i18n="vsRematchBtn">Tanding Ulang (Lobi)</button>
+              <button id="vsBackHubBtn" class="btn btn-ghost" type="button" data-i18n="vsBackToHub">Kembali ke Hub</button>
+            </div>
           </div>
 
-          <!-- Party Final Podium -->
-          <div id="partyPodiumBox" class="party-podium-box hidden">
-            <div id="partyPodiumStage" class="podium-stage"></div>
-            <ol id="partyFullStandings" class="leaderboard-list"></ol>
+          <!-- TAB 2: AI RIVAL 1v1 SPARRING -->
+          <div id="aiRivalBox" class="ai-rival-box hidden">
+            <div class="ai-cards-grid" id="aiRivalGrid">
+              <button type="button" class="ai-rival-card" data-ai="easy">
+                <span class="ai-avatar">🦊</span>
+                <strong>DJ Santai</strong>
+                <span class="mono-tag">920 ELO</span>
+                <p data-i18n="aiEasyDesc">Santai · Biasanya menebak di 2d–8d</p>
+              </button>
+              <button type="button" class="ai-rival-card active" data-ai="pro">
+                <span class="ai-avatar">⚡</span>
+                <strong>Vinyl Hunter</strong>
+                <span class="mono-tag">1260 ELO</span>
+                <p data-i18n="aiProDesc">Tajam · Cepat menebak di 0,5d–2d</p>
+              </button>
+              <button type="button" class="ai-rival-card" data-ai="legend">
+                <span class="ai-avatar">👑</span>
+                <strong>0.1s Cyborg</strong>
+                <span class="mono-tag">1620 ELO</span>
+                <p data-i18n="aiLegendDesc">Brutal · Refleks turnamen 0,1d–0,5d</p>
+              </button>
+            </div>
+
+            <div class="lobby-config-row">
+              <select id="aiRegionSelect" class="studio-select" aria-label="AI Region">
+                <option value="all" data-i18n="regAll">Semua wilayah</option>
+                <option value="indonesia" data-i18n="regIndonesia">Indonesia</option>
+                <option value="global" data-i18n="regGlobal">Global</option>
+                <option value="kpop" data-i18n="regKpop">K-Pop</option>
+              </select>
+              <select id="aiRoundsSelect" class="studio-select" aria-label="AI Rounds">
+                <option value="5" selected>5 Ronde</option>
+                <option value="7">7 Ronde</option>
+              </select>
+            </div>
+
             <div class="action-row">
-              <button id="partyPlayAgainBtn" class="btn btn-primary btn-lg" type="button" data-i18n="partyPlayAgain">Mabar Lagi</button>
+              <button id="startAiDuelBtn" class="btn btn-primary btn-lg" type="button" data-i18n="aiStartBtn">Mulai Duel 1v1 vs AI</button>
+            </div>
+          </div>
+
+          <!-- TAB 3: LOCAL PASS & PLAY (1 SCREEN) -->
+          <div id="localPartyBox" class="hidden">
+            <div id="partySetupBox" class="party-setup">
+              <div class="form-group">
+                <label class="field-label" data-i18n="partyPlayersLabel">Daftar Pemain (2–8)</label>
+                <div id="partyPlayersInputs" class="party-players-list"></div>
+                <button id="addPartyPlayerBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="partyAddPlayer">+ Tambah pemain</button>
+              </div>
+
+              <div class="party-options-grid">
+                <div class="form-group">
+                  <label class="field-label" data-i18n="partyRoundsLabel">Ronde per pemain</label>
+                  <div class="seg-group" id="partyRoundsSeg">
+                    <button type="button" class="seg-btn active" data-rounds="3">3</button>
+                    <button type="button" class="seg-btn" data-rounds="5">5</button>
+                    <button type="button" class="seg-btn" data-rounds="8">8</button>
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label class="field-label" data-i18n="regAll">Wilayah</label>
+                  <select id="partyRegionSelect" class="studio-select">
+                    <option value="all" data-i18n="regAll">Semua wilayah</option>
+                    <option value="indonesia" data-i18n="regIndonesia">Indonesia</option>
+                    <option value="global" data-i18n="regGlobal">Global</option>
+                    <option value="kpop" data-i18n="regKpop">K-Pop</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="action-row">
+                <button id="startPartyBtn" class="btn btn-primary btn-lg" type="button" data-i18n="partyStart">Mulai Mabar Lokal</button>
+              </div>
+            </div>
+
+            <div id="partyGateBox" class="party-gate hidden">
+              <div id="partyGateAvatar" class="party-gate-avatar"></div>
+              <h2 id="partyGateTitle" class="party-gate-title"></h2>
+              <div id="partyGateScoreboard" class="party-mini-scores"></div>
+              <button id="partyReadyBtn" class="btn btn-primary btn-lg" type="button" data-i18n="partyImReady">Saya Siap!</button>
+            </div>
+
+            <div id="partyPodiumBox" class="party-podium-box hidden">
+              <div id="partyPodiumStage" class="podium-stage"></div>
+              <ol id="partyFullStandings" class="leaderboard-list"></ol>
+              <div class="action-row">
+                <button id="partyPlayAgainBtn" class="btn btn-primary btn-lg" type="button" data-i18n="partyPlayAgain">Mabar Lagi</button>
+              </div>
             </div>
           </div>
         </div>
@@ -255,6 +430,16 @@
       <section id="playView" class="play-stage" aria-label="Music Quiz Game">
         <!-- Unlimited Filter Bar -->
         <div id="filterSection" class="filter-bar">
+          <!-- Quick Mix One-Click Presets -->
+          <div id="quickMixRow" class="quick-mix-row" role="group" aria-label="Curated quick mixes">
+            <button type="button" class="mix-chip" data-mix="indo2000s" data-i18n="mixIndo2000s">Nostalgia Indo 2000an</button>
+            <button type="button" class="mix-chip" data-mix="indoIndie" data-i18n="mixIndoIndie">Indie &amp; Galau Indo</button>
+            <button type="button" class="mix-chip" data-mix="iconic01" data-i18n="mixIconic01">Intro Ikonik 0,1d</button>
+            <button type="button" class="mix-chip" data-mix="kpop" data-i18n="mixKpop">Hits K-Pop</button>
+            <button type="button" class="mix-chip" data-mix="classicRock" data-i18n="mixClassicRock">Rock Klasik &amp; 80an</button>
+            <button type="button" class="mix-chip" data-mix="viral2020s" data-i18n="mixViral2020s">Hits 2020-an</button>
+          </div>
+
           <!-- Top Strip: Difficulty Tier Pills + Pool Count / Reroll / Mobile Filter Toggle -->
           <div class="filter-top-row">
             <div class="diff-row" role="group" aria-label="Difficulty">
@@ -333,6 +518,53 @@
 
         <!-- Main Tactile Acoustic Console Card -->
         <div id="gameConsole" class="console-card game-console">
+          <!-- Synchronized Audio-Preload & 3-2-1 Countdown Overlay (Online / AI VS) -->
+          <div id="vsOverlay" class="vs-overlay hidden">
+            <span id="vsOverlayTag" class="mono-tag">ROUND 1 / 5</span>
+            <div id="vsOverlayBig" class="vs-overlay-big mono">3</div>
+            <p id="vsOverlaySub" class="vs-overlay-sub">Menyelaraskan audio semua pemain...</p>
+          </div>
+
+          <!-- LIVE VERSUS HEAD-TO-HEAD DUEL BAR (Online 1v1 & AI Duel) -->
+          <div id="vsDuelBar" class="vs-duel-bar hidden">
+            <div class="duel-side duel-left">
+              <span id="duelMeAvatar" class="duel-avatar">🎧</span>
+              <div class="duel-info">
+                <strong id="duelMeName">You</strong>
+                <span id="duelMeStatus" class="duel-status">0,1d</span>
+              </div>
+              <strong id="duelMeScore" class="duel-score mono">0</strong>
+            </div>
+
+            <div class="duel-center">
+              <div id="vsClockPill" class="vs-clock-pill mono">30s</div>
+              <div class="duel-tug-track">
+                <div id="duelTugFill" class="duel-tug-fill" style="width:50%"></div>
+              </div>
+            </div>
+
+            <div class="duel-side duel-right">
+              <strong id="duelOppScore" class="duel-score mono">0</strong>
+              <div class="duel-info">
+                <strong id="duelOppName">Opponent</strong>
+                <span id="duelOppStatus" class="duel-status">0,1d</span>
+              </div>
+              <span id="duelOppAvatar" class="duel-avatar">⚡</span>
+            </div>
+          </div>
+
+          <!-- LIVE ONLINE MULTI-PLAYER ROSTER STRIP (3–16 Player Room) -->
+          <div id="vsRosterWrap" class="vs-roster-wrap hidden">
+            <div class="vs-roster-top">
+              <span id="vsRoomTimerPill" class="vs-clock-pill mono">30s</span>
+              <span id="vsRuleAlertBanner" class="vs-rule-alert hidden"></span>
+            </div>
+            <div id="vsRosterStrip" class="vs-roster-strip"></div>
+          </div>
+
+          <!-- Sudden Death / Synced Buzz Alert Bar (for 1v1 too) -->
+          <div id="vsAlertStrip" class="vs-alert-strip hidden"></div>
+
           <!-- Console HUD Header -->
           <div class="hud-bar">
             <div class="hud-left">
@@ -343,13 +575,8 @@
               </span>
             </div>
 
-            <!-- Daily 5 Mini Stepper (visible during Daily / Archive) -->
             <div id="hudDailyDots" class="hud-daily-dots hidden" aria-label="Daily 5 Progress"></div>
-
-            <!-- Survival Hearts (visible during Survival) -->
             <div id="hudLives" class="hud-lives hidden" aria-label="Lives"></div>
-
-            <!-- Party Current Player Pill (visible during Party) -->
             <div id="hudPartyPlayer" class="hud-party-pill hidden"></div>
 
             <div class="hud-right">
@@ -357,10 +584,12 @@
                 <span class="hud-stat-label" id="hudPrimaryLabel" data-i18n="streakLabel">Beruntun</span>
                 <strong id="hudPrimaryVal" class="hud-stat-val mono">0</strong>
               </div>
-              <div class="hud-stat">
+              <div class="hud-stat score-stat-wrap">
                 <span class="hud-stat-label" data-i18n="scoreLabel">Skor</span>
                 <strong id="hudScoreVal" class="hud-stat-val mono">0</strong>
+                <span id="scoreDeltaPop" class="score-delta-pop mono hidden"></span>
               </div>
+              <button id="hudLeaveVsBtn" class="text-btn danger hidden" type="button" data-i18n="vsLeaveRoom">Keluar</button>
             </div>
           </div>
 
@@ -369,10 +598,9 @@
             <h1 id="stageHeadline" class="stage-headline" data-i18n="brandTagline">Tebak lagu mulai dari 0,1 detik.</h1>
 
             <div class="disc-stage">
-              <!-- Live 60fps Radial FFT Canvas -->
               <canvas id="radialCanvas" class="radial-canvas" width="280" height="280" aria-hidden="true"></canvas>
+              <span id="discShockwave" class="disc-shockwave" aria-hidden="true"></span>
 
-              <!-- Active Guessing Play Disc -->
               <button id="playDiscBtn" class="play-disc" type="button" aria-label="Play audio clue">
                 <span class="disc-grooves" aria-hidden="true"></span>
                 <span class="disc-core">
@@ -383,7 +611,7 @@
                 <span id="discDurationTag" class="disc-duration mono">0.1s</span>
               </button>
 
-              <!-- Revealed Album Artwork + Spinning Vinyl Sleeve (Shown on Round End) -->
+              <!-- Revealed Album Artwork + Spinning Vinyl Sleeve -->
               <div id="revealArtworkWrap" class="reveal-artwork-wrap hidden">
                 <div class="vinyl-disc" aria-hidden="true">
                   <span class="vinyl-label"></span>
@@ -392,7 +620,6 @@
               </div>
             </div>
 
-            <!-- Live Status & Timer Line -->
             <div id="statusReadout" class="status-readout">
               <span id="statusStageBadge" class="stage-badge mono">0.1s · Insting</span>
               <span id="statusTimer" class="timer-mono mono">0.00s / 0.10s</span>
@@ -402,23 +629,16 @@
           <!-- Proportional 5-Stage Waveform Timeline -->
           <div id="timelineWrap" class="timeline-wrap">
             <div id="waveformTrack" class="waveform-track" role="progressbar" aria-valuemin="0" aria-valuemax="15" aria-valuenow="0.1">
-              <!-- Unlocked backdrop -->
               <div id="unlockedMask" class="unlocked-mask"></div>
-              <!-- Real PCM Waveform Bars rendered cleanly -->
               <div id="waveformBars" class="waveform-bars"></div>
-              <!-- Locked Veil -->
               <div id="lockedVeil" class="locked-veil"></div>
-              <!-- Live 60fps Sweeping Playhead -->
               <div id="playheadCursor" class="playhead-cursor"></div>
-              <!-- Stage Milestone Dividers -->
               <div id="stageTicks" class="stage-ticks"></div>
             </div>
-
-            <!-- Proportional Stage Labels Below Track -->
             <div id="stageAxis" class="stage-axis"></div>
           </div>
 
-          <!-- Playback Mini Controls Bar (Replay, Smart Cue / Start, Volume) -->
+          <!-- Playback Mini Controls Bar -->
           <div id="playbackStrip" class="playback-strip">
             <button id="replayBtn" class="mini-ctrl-btn" type="button" title="Replay (R)">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
@@ -440,8 +660,11 @@
             </div>
           </div>
 
-          <!-- Guess History Trail (5 Crisp Slots) -->
+          <!-- Guess History Trail -->
           <div id="guessTrail" class="guess-trail" aria-live="polite"></div>
+
+          <!-- Online Waiting Lock Banner (Shown when you solved/failed early while opponent finishes) -->
+          <div id="vsWaitingBanner" class="vs-waiting-banner hidden"></div>
 
           <!-- Active Guessing Input Area -->
           <div id="guessArea" class="guess-area">
@@ -461,8 +684,6 @@
                 >
                 <button id="clearSearchBtn" class="clear-input-btn hidden" type="button" aria-label="Clear search">&times;</button>
               </div>
-
-              <!-- Live Autocomplete Dropdown -->
               <ul id="suggestionsList" class="suggestions-list hidden" role="listbox"></ul>
             </div>
 
@@ -475,10 +696,10 @@
               </button>
             </div>
 
-            <p id="roundPromptHint" class="prompt-hint" data-i18n="pressPlayPrompt">Tekan Putar (atau Spasi), lalu tebak judul lagunya.</p>
+            <p id="roundPromptHint" class="prompt-hint" data-i18n="pressPlayPrompt">Tekan Putar (Spasi), atau langsung ketik judul lagu untuk menebak.</p>
           </div>
 
-          <!-- Post-Round Reveal Area (Smooth Spring Reveal) -->
+          <!-- Post-Round Reveal Area -->
           <div id="revealArea" class="reveal-area hidden">
             <div class="reveal-verdict">
               <span id="revealVerdictBadge" class="verdict-badge"></span>
@@ -486,6 +707,9 @@
             </div>
 
             <div id="revealAttemptsBar" class="reveal-attempts-bar"></div>
+
+            <!-- Online / AI Round Results Strip -->
+            <div id="vsRoundStandings" class="vs-round-standings hidden"></div>
 
             <div class="reveal-track-info">
               <h2 id="revealTitle" class="reveal-title"></h2>
@@ -513,7 +737,7 @@
                 <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
               </button>
 
-              <div class="reveal-secondary-actions">
+              <div id="revealSecondaryActions" class="reveal-secondary-actions">
                 <button id="challengeFriendBtn" class="btn btn-secondary btn-sm" type="button">
                   <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
                   <span data-i18n="challengeFriend">Tantang teman</span>
@@ -528,7 +752,6 @@
                 </button>
               </div>
 
-              <!-- External Streaming Deep Links -->
               <div class="streaming-links">
                 <a id="appleMusicLink" class="stream-link" href="#" target="_blank" rel="noopener noreferrer">Apple Music ↗</a>
                 <a id="spotifyLink" class="stream-link" href="#" target="_blank" rel="noopener noreferrer">Spotify ↗</a>
@@ -536,13 +759,22 @@
               </div>
             </div>
           </div>
+
+          <!-- Live Online Reaction Bar (Anchored cleanly at bottom of console in Online / AI VS) -->
+          <div id="vsReactionBar" class="vs-reaction-bar hidden">
+            <button type="button" class="react-btn" data-react="🔥">🔥</button>
+            <button type="button" class="react-btn" data-react="⚡">⚡</button>
+            <button type="button" class="react-btn" data-react="😱">😱</button>
+            <button type="button" class="react-btn" data-react="💀">💀</button>
+            <button type="button" class="react-btn" data-react="👏">👏</button>
+          </div>
         </div>
       </section>
     </main>
 
-    <!-- Minimal Footer (Hidden automatically in TikTok Tight Layout) -->
+    <!-- Minimal Footer -->
     <footer class="app-footer">
-      <span data-i18n="footerNote">Cuplikan audio &amp; sampul album dari katalog Apple Music. Gratis tanpa akun langganan.</span>
+      <span data-i18n="footerNote">Cuplikan audio &amp; sampul album dari Apple Music. Room online real-time ditenagai WebRTC P2P.</span>
     </footer>
   </div>
 
@@ -555,7 +787,6 @@
       </div>
 
       <div class="drawer-body">
-        <!-- Playback Engine -->
         <div class="setting-group">
           <h3 class="setting-group-title" data-i18n="secPlayback">Mesin Audio</h3>
 
@@ -594,14 +825,12 @@
           </label>
         </div>
 
-        <!-- Custom Guess-After Stages -->
         <div class="setting-group">
           <h3 class="setting-group-title" data-i18n="secStages">Tahap Durasi Aktif ("Tebak Setelah")</h3>
           <p class="setting-desc" data-i18n="stagesDesc">Matikan tahap awal jika ingin langsung mulai dari durasi lebih panjang.</p>
           <div id="stageTogglesRow" class="stage-toggles-row"></div>
         </div>
 
-        <!-- Creator & Look Options (Signature Songspot features!) -->
         <div class="setting-group">
           <h3 class="setting-group-title" data-i18n="secLook">Tampilan &amp; Mode Kreator</h3>
 
@@ -671,14 +900,29 @@
     </div>
   </div>
 
-  <!-- ============ MODAL: STATS ============ -->
+  <!-- ============ MODAL: STATS & MASTERY ============ -->
   <div id="statsModal" class="modal-backdrop hidden" aria-hidden="true">
     <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="statsHeading">
       <div class="modal-header">
-        <h2 id="statsHeading" data-i18n="statsTitle">Statistik Telingamu</h2>
+        <h2 id="statsHeading" data-i18n="statsTitle">Statistik &amp; Peringkatmu</h2>
         <button class="icon-btn close-modal" data-close="statsModal" type="button" aria-label="Close">&times;</button>
       </div>
       <div class="modal-body">
+        <!-- Rank Banner -->
+        <div class="stats-rank-banner">
+          <div class="stats-rank-left">
+            <span id="stRankIcon" class="stats-rank-icon">◈</span>
+            <div>
+              <strong id="stRankName">Silver</strong>
+              <span id="stVsRecordText" class="stats-rank-sub mono">VS: 0W - 0L</span>
+            </div>
+          </div>
+          <div class="stats-elo-block">
+            <span data-i18n="statVsElo">ELO Online VS</span>
+            <strong id="stVsElo" class="mono">1000</strong>
+          </div>
+        </div>
+
         <div class="stats-kpi-grid">
           <div class="kpi-cell">
             <strong id="stPlayed" class="mono">0</strong>
@@ -693,16 +937,23 @@
             <span data-i18n="statBestStreak">Streak Terbaik</span>
           </div>
           <div class="kpi-cell">
-            <strong id="stDailyStreak" class="mono">0</strong>
-            <span data-i18n="statDailyStreak">Streak Harian</span>
+            <strong id="stInstantRate" class="mono">0%</strong>
+            <span data-i18n="statInstantRate">Insting 0,1d</span>
           </div>
         </div>
 
-        <h3 class="section-mini-title" data-i18n="statStageDist">Distribusi Kecepatan Tebakan</h3>
-        <div id="stageDistBars" class="dist-bars"></div>
+        <div>
+          <h3 class="section-mini-title" data-i18n="statStageDist">Distribusi Kecepatan Tebakan</h3>
+          <div id="stageDistBars" class="dist-bars"></div>
+        </div>
+
+        <div>
+          <h3 class="section-mini-title" data-i18n="statGenreMastery">Genre Paling Dikuasai</h3>
+          <div id="genreMasteryBars" class="genre-mastery-chips"></div>
+        </div>
 
         <div class="stats-footer-row">
-          <span class="survival-best-note"><span data-i18n="statBestSurvival">Rekor Survival</span>: <strong id="stBestSurvival" class="mono">0</strong></span>
+          <span class="survival-best-note"><span data-i18n="statBestSurvival">Rekor Survival</span>: <strong id="stBestSurvival" class="mono">0</strong> · <span data-i18n="statDailyStreak">Streak Harian</span>: <strong id="stDailyStreak" class="mono">0</strong></span>
           <button id="resetStatsBtn" class="text-btn danger" type="button" data-i18n="statReset">Hapus statistik</button>
         </div>
       </div>
@@ -726,7 +977,7 @@
           <p data-i18n="helpStep2Desc"></p>
         </div>
         <div class="help-step">
-          <h3 data-i18n="helpStep3Title">03 · Buka klu bertahap</h3>
+          <h3 data-i18n="helpStep3Title">03 · Solo atau Online Versus</h3>
           <p data-i18n="helpStep3Desc"></p>
         </div>
 
@@ -735,8 +986,8 @@
           <div class="shortcut-grid">
             <div><kbd>Space</kbd> <span data-i18n="helpKeySpace">Putar / Ulang</span></div>
             <div><kbd>R</kbd> <span data-i18n="helpKeyR">Putar ulang</span></div>
+            <div><kbd>S</kbd> <span data-i18n="helpKeyS">Lewati ke tahap berikutnya</span></div>
             <div><kbd>Enter</kbd> <span data-i18n="helpKeyEnter">Kirim / Lanjut</span></div>
-            <div><kbd>↑</kbd> <kbd>↓</kbd> <span data-i18n="helpKeyArrows">Pilih saran</span></div>
           </div>
         </div>
       </div>

@@ -470,6 +470,16 @@ class StudioAudioEngine {
       } else if (type === 'lose') {
         tone(311.13, 0, 0.18, 'triangle', 0.48, 277.18);
         tone(246.94, 0.16, 0.32, 'sine', 0.48, 196.0);
+      } else if (type === 'countdown') {
+        tone(isArcade ? 520 : 440, 0, 0.08, isArcade ? 'square' : 'triangle', 0.48);
+      } else if (type === 'go') {
+        tone(659.25, 0, 0.1, isArcade ? 'square' : 'triangle', 0.52);
+        tone(987.77, 0.06, 0.24, 'sine', 0.6);
+      } else if (type === 'alert') {
+        tone(740, 0, 0.09, 'triangle', 0.5);
+        tone(587.33, 0.09, 0.16, 'triangle', 0.5);
+      } else if (type === 'pop') {
+        tone(760, 0, 0.05, 'sine', 0.26, 1080);
       }
     } catch {
       // Ignore if audio context not unlocked yet

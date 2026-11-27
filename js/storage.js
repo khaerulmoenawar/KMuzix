@@ -1,24 +1,32 @@
-// Persistent localStorage state for settings, stats, Daily 5 official records, Archive & local leaderboard
+// Persistent localStorage state for settings, player profile, stats, ELO, Daily 5, Archive & Hall of Fame
 
 const KEYS = {
   SETTINGS: 'songpulse_settings_v1',
+  PROFILE: 'songpulse_profile_v1',
   STATS: 'songpulse_stats_v1',
   DAILY: 'songpulse_daily_v1',
   ARCHIVE: 'songpulse_archive_v1',
   LEADERBOARD: 'songpulse_leaderboard_v1',
 };
 
+export const AVATAR_OPTIONS = ['🎧', '🔥', '⚡', '🎸', '🎹', '🎤', '👑', '🦊', '🐉', '👾', '💿', '🌟'];
+
 export const DEFAULT_SETTINGS = {
-  lang: 'id', // Default bilingual friendly; easily switched 1-click to 'en'
-  theme: 'dark', // 'dark' | 'light'
-  style: 'studio', // 'studio' | 'arcade'
-  spotlight: 'real', // 'real' | 'simple'
-  layout: 'wide', // 'wide' | 'tight'
-  cueMode: 'smart', // 'smart' | 'start'
+  lang: 'id',
+  theme: 'dark',
+  style: 'studio',
+  spotlight: 'real',
+  layout: 'wide',
+  cueMode: 'smart',
   volume: 0.82,
   sfx: true,
   easySearch: true,
   enabledStages: [true, true, true, true, true],
+};
+
+export const DEFAULT_PROFILE = {
+  name: '',
+  avatar: '🎧',
 };
 
 export const DEFAULT_STATS = {
@@ -31,8 +39,14 @@ export const DEFAULT_STATS = {
   lastDailyDate: null,
   bestSurvivalScore: 0,
   bestSurvivalCount: 0,
+  vsElo: 1000,
+  vsPeakElo: 1000,
+  vsWins: 0,
+  vsLosses: 0,
+  vsDraws: 0,
   stageWins: [0, 0, 0, 0, 0],
   diffWins: { easy: 0, medium: 0, hard: 0, expert: 0, impossible: 0 },
+  genreWins: { pop: 0, rock: 0, alternative: 0, hiphop: 0, rnb: 0, electronic: 0, kpop: 0 },
 };
 
 function readJson(key, fallback) {
@@ -50,9 +64,7 @@ function readJson(key, fallback) {
 function writeJson(key, value) {
   try {
     localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // Ignore private-browsing quota issues cleanly
-  }
+  } catch {}
 }
 
 export function loadSettings() {
@@ -67,10 +79,26 @@ export function saveSettings(settings) {
   writeJson(KEYS.SETTINGS, settings);
 }
 
+export function loadProfile() {
+  const p = readJson(KEYS.PROFILE, DEFAULT_PROFILE);
+  if (!p.avatar) p.avatar = '🎧';
+  return p;
+}
+
+export function saveProfile(profile) {
+  writeJson(KEYS.PROFILE, {
+    name: String(profile.name || '').trim().slice(0, 20),
+    avatar: profile.avatar || '🎧',
+  });
+}
+
 export function loadStats() {
   const st = readJson(KEYS.STATS, DEFAULT_STATS);
   if (!Array.isArray(st.stageWins) || st.stageWins.length !== 5) st.stageWins = [0, 0, 0, 0, 0];
   st.diffWins = { ...DEFAULT_STATS.diffWins, ...(st.diffWins || {}) };
+  st.genreWins = { ...DEFAULT_STATS.genreWins, ...(st.genreWins || {}) };
+  if (typeof st.vsElo !== 'number') st.vsElo = 1000;
+  if (typeof st.vsPeakElo !== 'number') st.vsPeakElo = st.vsElo;
   return st;
 }
 
@@ -78,7 +106,7 @@ export function saveStats(stats) {
   writeJson(KEYS.STATS, stats);
 }
 
-export function recordRoundStat({ won, stageIndex, difficulty }) {
+export function recordRoundStat({ won, stageIndex, difficulty, genre }) {
   const stats = loadStats();
   stats.played += 1;
   if (won) {
@@ -91,11 +119,39 @@ export function recordRoundStat({ won, stageIndex, difficulty }) {
     if (difficulty && stats.diffWins[difficulty] !== undefined) {
       stats.diffWins[difficulty] += 1;
     }
+    if (genre && stats.genreWins[genre] !== undefined) {
+      stats.genreWins[genre] += 1;
+    }
   } else {
     stats.currentStreak = 0;
   }
   saveStats(stats);
   return stats;
+}
+
+export function recordVersusOutcome({ outcome, opponentElo = 1000 }) {
+  // outcome: 'win' | 'loss' | 'draw'
+  const stats = loadStats();
+  const K = 32;
+  const expected = 1 / (1 + Math.pow(10, (opponentElo - stats.vsElo) / 400));
+  const actual = outcome === 'win' ? 1 : outcome === 'draw' ? 0.5 : 0;
+  const delta = Math.round(K * (actual - expected));
+  stats.vsElo = Math.max(400, stats.vsElo + delta);
+  if (stats.vsElo > stats.vsPeakElo) stats.vsPeakElo = stats.vsElo;
+  if (outcome === 'win') stats.vsWins += 1;
+  else if (outcome === 'loss') stats.vsLosses += 1;
+  else stats.vsDraws += 1;
+  saveStats(stats);
+  return { stats, delta, newElo: stats.vsElo };
+}
+
+export function getRankBadge(elo) {
+  if (elo >= 1700) return { tier: 'legend', label: '0.1s Legend', color: '#f5a623', icon: '👑' };
+  if (elo >= 1450) return { tier: 'diamond', label: 'Diamond Ear', color: '#38bdf8', icon: '💎' };
+  if (elo >= 1250) return { tier: 'platinum', label: 'Platinum', color: '#26cf84', icon: '✦' };
+  if (elo >= 1100) return { tier: 'gold', label: 'Gold', color: '#eab308', icon: '★' };
+  if (elo >= 950) return { tier: 'silver', label: 'Silver', color: '#cbd5e1', icon: '◈' };
+  return { tier: 'bronze', label: 'Bronze', color: '#cd7f32', icon: '●' };
 }
 
 export function recordSurvivalBest(score, count) {
@@ -114,7 +170,6 @@ export function resetAllStats() {
   return loadStats();
 }
 
-// Daily 5 state keyed by UTC date string
 export function loadDailyRecord(dateKey) {
   const all = readJson(KEYS.DAILY, {});
   return all[dateKey] || null;

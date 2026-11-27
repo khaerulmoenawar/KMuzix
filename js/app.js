@@ -5,6 +5,7 @@ import { lookupTrackById, searchLiveSongs, buildCustomArtistPool } from './itune
 import {
   STAGES,
   DIFFICULTIES,
+  DIFF_MULTIPLIERS,
   calculateRoundScore,
   timeToProgressPct,
   stageEndPct,
@@ -19,10 +20,15 @@ import {
   formatStageResultGrid,
 } from './scoring.js';
 import {
+  AVATAR_OPTIONS,
   loadSettings,
   saveSettings,
+  loadProfile,
+  saveProfile,
   loadStats,
   recordRoundStat,
+  recordVersusOutcome,
+  getRankBadge,
   recordSurvivalBest,
   resetAllStats,
   loadDailyRecord,
@@ -34,12 +40,20 @@ import {
   saveLeaderboardEntry,
 } from './storage.js';
 import { downloadShareCard } from './shareCard.js';
+import {
+  onlineRoom,
+  buildRoomInviteLink,
+  extractRoomCodeFromHash,
+  sanitizeRoomCode,
+} from './multiplayer.js';
+import { AI_RIVALS, aiRival } from './aiRival.js';
 
 // ============================================================================
 // Global State
 // ============================================================================
 
 const settings = loadSettings();
+const profile = loadProfile();
 const t = createTranslator(() => settings.lang);
 
 const PARTY_COLORS = [
@@ -47,36 +61,42 @@ const PARTY_COLORS = [
   '#f97316', '#ec4899', '#a3e635', '#eab308',
 ];
 
+const QUICK_MIXES = {
+  indo2000s: { region: 'indonesia', era: '2000s', genre: 'all', difficulty: 'all' },
+  indoIndie: { region: 'indonesia', era: 'all', genre: 'alternative', difficulty: 'all' },
+  iconic01: { region: 'all', era: 'all', genre: 'all', difficulty: 'easy' },
+  kpop: { region: 'kpop', era: 'all', genre: 'kpop', difficulty: 'all' },
+  classicRock: { region: 'global', era: 'all', genre: 'rock', difficulty: 'all' },
+  viral2020s: { region: 'all', era: '2020s', genre: 'all', difficulty: 'all' },
+};
+
 const state = {
-  mode: 'unlimited', // 'unlimited' | 'daily' | 'archive' | 'survival' | 'party'
+  // 'unlimited' | 'daily' | 'archive' | 'survival' | 'party' | 'online_vs' | 'ai_vs'
+  mode: 'unlimited',
+  vsSubTab: 'online', // 'online' | 'ai' | 'local'
 
   // Unlimited filters
-  filters: {
-    difficulty: 'all',
-    region: 'all',
-    genre: 'all',
-    era: 'all',
-    artist: 'all',
-  },
-  customArtist: null, // { name, tracks: [] }
+  filters: { difficulty: 'all', region: 'all', genre: 'all', era: 'all', artist: 'all' },
+  activeMix: null,
+  customArtist: null,
   recentIds: [],
   unlimitedStreak: 0,
   unlimitedScore: 0,
+  displayedScore: 0,
 
   // Active challenge link
-  challenge: null, // { id, challengerStage, challengerScore, challengerWon, cueMode }
+  challenge: null,
 
   // Current round state
   track: null,
   loadedAudio: null,
   stageIndex: 0,
-  attempts: [], // { stageIndex, type: 'skip' | 'wrong' | 'warm-artist' | 'correct', text, artist }
-  roundStatus: 'idle', // 'idle' | 'playing' | 'won' | 'lost'
+  attempts: [],
+  roundStatus: 'idle', // 'idle' | 'playing' | 'waiting_others' | 'won' | 'lost'
   roundScore: 0,
   wonStageIndex: null,
   isAudioLoading: false,
   isFullPreviewPlaying: false,
-  fullPreviewOffset: 0,
 
   // Search autocomplete
   selectedTrack: null,
@@ -84,15 +104,16 @@ const state = {
   highlightedIdx: -1,
   searchAbort: null,
   searchTimer: null,
+  typingDebounce: null,
 
-  // Daily 5 / Archive session
+  // Daily 5 / Archive
   dailyDateKey: getUtcDateKey(),
   dailyTracks: [],
   dailyRoundIdx: 0,
-  dailyResults: [], // [{ trackId, title, artist, artwork, diff, won, stageIndex, score }]
+  dailyResults: [],
   isArchiveRun: false,
 
-  // Survival session
+  // Survival
   survivalActive: false,
   survivalLives: 3,
   survivalScore: 0,
@@ -100,7 +121,7 @@ const state = {
   survivalHistory: [],
   survivalUsedIds: new Set(),
 
-  // Party session
+  // Local Pass & Play
   partyPlayers: [
     { name: 'Player 1', color: PARTY_COLORS[0], score: 0, wins: 0 },
     { name: 'Player 2', color: PARTY_COLORS[1], score: 0, wins: 0 },
@@ -110,9 +131,38 @@ const state = {
   partyTurnIndex: 0,
   partyTotalTurns: 0,
   partyUsedIds: new Set(),
-  partyActive: false,
 
-  // Upcoming preloaded track
+  // Online VS Room Client Tracking
+  vsSelectedFormat: 'duel',
+  lastOnlinePhase: null,
+  lastOnlineRoundIdx: -1,
+  lastOnlineCountdown: null,
+  lastOnlineBuzzStage: -1,
+  lastSuddenAlertRound: -1,
+  onlineEloAppliedForMatch: false,
+  buzzCooldownEnd: 0,
+
+  // AI Rival 1v1 Duel State
+  aiSelectedKey: 'pro',
+  aiTracks: [],
+  aiRoundIdx: 0,
+  aiRoundEndsAt: 0,
+  aiRoundStartedAt: 0,
+  aiTimerHandle: null,
+  aiSuddenTriggered: false,
+  aiMeScore: 0,
+  aiOppScore: 0,
+  aiMeStatus: 'playing', // 'playing' | 'solved' | 'failed'
+  aiMeRoundPts: 0,
+  aiMeSolvedStage: null,
+  aiMeElapsedMs: null,
+  aiOppStatus: 'playing', // 'playing' | 'typing' | 'solved' | 'failed'
+  aiOppStage: 0,
+  aiOppRoundPts: 0,
+  aiOppSolvedStage: null,
+  aiOppElapsedMs: null,
+  aiHistory: [],
+
   nextPreloadedTrack: null,
 };
 
@@ -124,21 +174,19 @@ const $ = (id) => document.getElementById(id);
 
 const dom = {
   html: document.documentElement,
-  spotlightBeam: $('spotlightBeam'),
-  artworkWash: $('artworkWash'),
   confettiCanvas: $('confettiCanvas'),
+  floatingReactions: $('floatingReactions'),
 
-  // Header
   brandBtn: $('brandBtn'),
   modeTabs: document.querySelectorAll('.mode-tab'),
   dailyDot: $('dailyDot'),
+  onlineLiveDot: $('onlineLiveDot'),
   langToggleBtn: $('langToggleBtn'),
   langBadge: $('langBadge'),
   statsBtn: $('statsBtn'),
   settingsBtn: $('settingsBtn'),
   helpBtn: $('helpBtn'),
 
-  // Banners
   challengeBanner: $('challengeBanner'),
   challengeBannerText: $('challengeBannerText'),
   exitChallengeBtn: $('exitChallengeBtn'),
@@ -151,10 +199,11 @@ const dom = {
   dailyIntroView: $('dailyIntroView'),
   archiveView: $('archiveView'),
   survivalView: $('survivalView'),
-  partyView: $('partyView'),
+  versusView: $('versusView'),
 
   // Filters
   filterSection: $('filterSection'),
+  quickMixRow: $('quickMixRow'),
   filterControlsRow: $('filterControlsRow'),
   toggleFiltersBtn: $('toggleFiltersBtn'),
   diffPills: document.querySelectorAll('.diff-pill'),
@@ -172,6 +221,30 @@ const dom = {
 
   // Console Core
   gameConsole: $('gameConsole'),
+  vsOverlay: $('vsOverlay'),
+  vsOverlayTag: $('vsOverlayTag'),
+  vsOverlayBig: $('vsOverlayBig'),
+  vsOverlaySub: $('vsOverlaySub'),
+  vsDuelBar: $('vsDuelBar'),
+  duelMeAvatar: $('duelMeAvatar'),
+  duelMeName: $('duelMeName'),
+  duelMeStatus: $('duelMeStatus'),
+  duelMeScore: $('duelMeScore'),
+  duelOppAvatar: $('duelOppAvatar'),
+  duelOppName: $('duelOppName'),
+  duelOppStatus: $('duelOppStatus'),
+  duelOppScore: $('duelOppScore'),
+  vsClockPill: $('vsClockPill'),
+  duelTugFill: $('duelTugFill'),
+  vsRosterWrap: $('vsRosterWrap'),
+  vsRoomTimerPill: $('vsRoomTimerPill'),
+  vsRuleAlertBanner: $('vsRuleAlertBanner'),
+  vsRosterStrip: $('vsRosterStrip'),
+  vsAlertStrip: $('vsAlertStrip'),
+  vsWaitingBanner: $('vsWaitingBanner'),
+  vsReactionBar: $('vsReactionBar'),
+  vsRoundStandings: $('vsRoundStandings'),
+
   hudModePill: $('hudModePill'),
   hudTierPill: $('hudTierPill'),
   hudTierDot: $('hudTierDot'),
@@ -182,9 +255,12 @@ const dom = {
   hudPrimaryLabel: $('hudPrimaryLabel'),
   hudPrimaryVal: $('hudPrimaryVal'),
   hudScoreVal: $('hudScoreVal'),
+  scoreDeltaPop: $('scoreDeltaPop'),
+  hudLeaveVsBtn: $('hudLeaveVsBtn'),
 
   stageHeadline: $('stageHeadline'),
   radialCanvas: $('radialCanvas'),
+  discShockwave: $('discShockwave'),
   playDiscBtn: $('playDiscBtn'),
   playIconSvg: $('playIconSvg'),
   stopIconSvg: $('stopIconSvg'),
@@ -196,7 +272,6 @@ const dom = {
   statusStageBadge: $('statusStageBadge'),
   statusTimer: $('statusTimer'),
 
-  // Timeline
   timelineWrap: $('timelineWrap'),
   waveformTrack: $('waveformTrack'),
   unlockedMask: $('unlockedMask'),
@@ -206,7 +281,6 @@ const dom = {
   stageTicks: $('stageTicks'),
   stageAxis: $('stageAxis'),
 
-  // Playback Strip
   playbackStrip: $('playbackStrip'),
   replayBtn: $('replayBtn'),
   cueModeToggleBtn: $('cueModeToggleBtn'),
@@ -216,7 +290,6 @@ const dom = {
   volIconOff: $('volIconOff'),
   quickVolumeSlider: $('quickVolumeSlider'),
 
-  // Guess Area
   guessTrail: $('guessTrail'),
   guessArea: $('guessArea'),
   guessInput: $('guessInput'),
@@ -227,7 +300,6 @@ const dom = {
   submitGuessBtn: $('submitGuessBtn'),
   roundPromptHint: $('roundPromptHint'),
 
-  // Reveal Area
   revealArea: $('revealArea'),
   revealVerdictBadge: $('revealVerdictBadge'),
   revealPointsPill: $('revealPointsPill'),
@@ -244,6 +316,7 @@ const dom = {
   fpTimeLabel: $('fpTimeLabel'),
   nextSongBtn: $('nextSongBtn'),
   nextSongBtnText: $('nextSongBtnText'),
+  revealSecondaryActions: $('revealSecondaryActions'),
   challengeFriendBtn: $('challengeFriendBtn'),
   shareResultBtn: $('shareResultBtn'),
   downloadCardBtn: $('downloadCardBtn'),
@@ -251,7 +324,74 @@ const dom = {
   spotifyLink: $('spotifyLink'),
   youtubeLink: $('youtubeLink'),
 
-  // Daily 5 Lobby
+  // Versus Hub
+  vsSubTabsWrap: $('vsSubTabsWrap'),
+  vsSubTabs: $('vsSubTabs'),
+  vsRankPill: $('vsRankPill'),
+  vsProfileStrip: $('vsProfileStrip'),
+  avatarPicker: $('avatarPicker'),
+  vsNicknameInput: $('vsNicknameInput'),
+  onlineLandingBox: $('onlineLandingBox'),
+  vsFormatSeg: $('vsFormatSeg'),
+  createOnlineRoomBtn: $('createOnlineRoomBtn'),
+  joinOnlineForm: $('joinOnlineForm'),
+  joinCodeInput: $('joinCodeInput'),
+  joinOnlineRoomBtn: $('joinOnlineRoomBtn'),
+  onlineConnectStatus: $('onlineConnectStatus'),
+
+  onlineLobbyBox: $('onlineLobbyBox'),
+  lobbyCodeDisplay: $('lobbyCodeDisplay'),
+  copyRoomLinkBtn: $('copyRoomLinkBtn'),
+  copyRoomCodeBtn: $('copyRoomCodeBtn'),
+  leaveOnlineRoomBtn: $('leaveOnlineRoomBtn'),
+  lobbyPlayerCount: $('lobbyPlayerCount'),
+  lobbyPlayersGrid: $('lobbyPlayersGrid'),
+  lobbyRulesetGrid: $('lobbyRulesetGrid'),
+  vsRoundsSelect: $('vsRoundsSelect'),
+  vsTimerSelect: $('vsTimerSelect'),
+  vsRegionSelect: $('vsRegionSelect'),
+  vsDiffSelect: $('vsDiffSelect'),
+  startOnlineMatchBtn: $('startOnlineMatchBtn'),
+  guestReadyBtn: $('guestReadyBtn'),
+  lobbyFooterHint: $('lobbyFooterHint'),
+
+  vsFinishedBox: $('vsFinishedBox'),
+  vsFinishedEyebrow: $('vsFinishedEyebrow'),
+  vsEloDeltaBadge: $('vsEloDeltaBadge'),
+  vsFinishedTitle: $('vsFinishedTitle'),
+  vsFinishedSubtitle: $('vsFinishedSubtitle'),
+  vsPodiumStage: $('vsPodiumStage'),
+  vsFinalStandings: $('vsFinalStandings'),
+  vsMatchHistoryList: $('vsMatchHistoryList'),
+  vsRematchBtn: $('vsRematchBtn'),
+  vsBackHubBtn: $('vsBackHubBtn'),
+
+  // AI Rival
+  aiRivalBox: $('aiRivalBox'),
+  aiRivalGrid: $('aiRivalGrid'),
+  aiRegionSelect: $('aiRegionSelect'),
+  aiRoundsSelect: $('aiRoundsSelect'),
+  startAiDuelBtn: $('startAiDuelBtn'),
+
+  // Local Party
+  localPartyBox: $('localPartyBox'),
+  partySetupBox: $('partySetupBox'),
+  partyPlayersInputs: $('partyPlayersInputs'),
+  addPartyPlayerBtn: $('addPartyPlayerBtn'),
+  partyRoundsSeg: $('partyRoundsSeg'),
+  partyRegionSelect: $('partyRegionSelect'),
+  startPartyBtn: $('startPartyBtn'),
+  partyGateBox: $('partyGateBox'),
+  partyGateAvatar: $('partyGateAvatar'),
+  partyGateTitle: $('partyGateTitle'),
+  partyGateScoreboard: $('partyGateScoreboard'),
+  partyReadyBtn: $('partyReadyBtn'),
+  partyPodiumBox: $('partyPodiumBox'),
+  partyPodiumStage: $('partyPodiumStage'),
+  partyFullStandings: $('partyFullStandings'),
+  partyPlayAgainBtn: $('partyPlayAgainBtn'),
+
+  // Daily / Archive / Survival
   dailyDateTag: $('dailyDateTag'),
   dailyCountdown: $('dailyCountdown'),
   dailyLobbySlots: $('dailyLobbySlots'),
@@ -270,13 +410,8 @@ const dom = {
   dailyQuickArchiveBtn: $('dailyQuickArchiveBtn'),
   dailyLeaderboardWrap: $('dailyLeaderboardWrap'),
   dailyLeaderboardList: $('dailyLeaderboardList'),
-
-  // Archive
   archiveGrid: $('archiveGrid'),
-
-  // Survival
   survivalHeading: $('survivalHeading'),
-  survivalDesc: $('survivalDesc'),
   survivalBestScoreVal: $('survivalBestScoreVal'),
   survivalBestCountVal: $('survivalBestCountVal'),
   survivalResultBox: $('survivalResultBox'),
@@ -284,25 +419,6 @@ const dom = {
   survivalFinalSummary: $('survivalFinalSummary'),
   survivalHistoryList: $('survivalHistoryList'),
   startSurvivalBtn: $('startSurvivalBtn'),
-
-  // Party
-  partyHeading: $('partyHeading'),
-  partySubtitle: $('partySubtitle'),
-  partySetupBox: $('partySetupBox'),
-  partyPlayersInputs: $('partyPlayersInputs'),
-  addPartyPlayerBtn: $('addPartyPlayerBtn'),
-  partyRoundsSeg: $('partyRoundsSeg'),
-  partyRegionSelect: $('partyRegionSelect'),
-  startPartyBtn: $('startPartyBtn'),
-  partyGateBox: $('partyGateBox'),
-  partyGateAvatar: $('partyGateAvatar'),
-  partyGateTitle: $('partyGateTitle'),
-  partyGateScoreboard: $('partyGateScoreboard'),
-  partyReadyBtn: $('partyReadyBtn'),
-  partyPodiumBox: $('partyPodiumBox'),
-  partyPodiumStage: $('partyPodiumStage'),
-  partyFullStandings: $('partyFullStandings'),
-  partyPlayAgainBtn: $('partyPlayAgainBtn'),
 
   // Settings & Modals
   settingsBackdrop: $('settingsBackdrop'),
@@ -325,11 +441,17 @@ const dom = {
   quickArtistChips: $('quickArtistChips'),
 
   statsModal: $('statsModal'),
+  stRankIcon: $('stRankIcon'),
+  stRankName: $('stRankName'),
+  stVsRecordText: $('stVsRecordText'),
+  stVsElo: $('stVsElo'),
   stPlayed: $('stPlayed'),
   stWinRate: $('stWinRate'),
   stBestStreak: $('stBestStreak'),
+  stInstantRate: $('stInstantRate'),
   stDailyStreak: $('stDailyStreak'),
   stageDistBars: $('stageDistBars'),
+  genreMasteryBars: $('genreMasteryBars'),
   stBestSurvival: $('stBestSurvival'),
   resetStatsBtn: $('resetStatsBtn'),
 
@@ -338,8 +460,14 @@ const dom = {
 };
 
 // ============================================================================
-// Utility & Visual Helpers
+// Utility, Haptics & Visual Helpers
 // ============================================================================
+
+function haptic(pattern) {
+  try {
+    if (navigator.vibrate) navigator.vibrate(pattern);
+  } catch {}
+}
 
 function showToast(msg, variant = 'default') {
   const el = document.createElement('div');
@@ -354,6 +482,14 @@ function showToast(msg, variant = 'default') {
   }, 2700);
 }
 
+function escapeHtml(s) {
+  return String(s || '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+}
+
 function getStageLabel(stageIndex) {
   const st = STAGES[stageIndex] || STAGES[0];
   return settings.lang === 'id' ? st.idLabel : st.label;
@@ -365,8 +501,7 @@ function getDiffLabel(diff) {
 }
 
 function getActiveStageIndices() {
-  // Daily 5 & Archive always enforce all 5 stages for fair official comparison
-  if (state.mode === 'daily' || state.mode === 'archive') {
+  if (state.mode === 'daily' || state.mode === 'archive' || state.mode === 'online_vs' || state.mode === 'ai_vs') {
     return [0, 1, 2, 3, 4];
   }
   const active = [];
@@ -399,6 +534,53 @@ function setArtworkWash(rgb, opacity) {
   dom.html.style.setProperty('--wash-opacity', String(opacity));
 }
 
+function triggerShockwave() {
+  dom.discShockwave.classList.remove('pulse');
+  void dom.discShockwave.offsetWidth;
+  dom.discShockwave.classList.add('pulse');
+}
+
+function popScoreDelta(delta, isInstant = false) {
+  if (!delta || delta <= 0) return;
+  dom.scoreDeltaPop.textContent = `+${delta.toLocaleString()}`;
+  dom.scoreDeltaPop.className = `score-delta-pop mono ${isInstant ? 'instant' : ''}`;
+  dom.scoreDeltaPop.classList.remove('hidden');
+  void dom.scoreDeltaPop.offsetWidth;
+  dom.scoreDeltaPop.classList.add('animate');
+}
+
+function animateScoreValue(targetVal) {
+  const start = state.displayedScore;
+  const end = Number(targetVal || 0);
+  if (start === end) {
+    dom.hudScoreVal.textContent = end.toLocaleString();
+    return;
+  }
+  const t0 = performance.now();
+  const dur = 420;
+  function step(now) {
+    const p = Math.min(1, (now - t0) / dur);
+    const eased = 1 - Math.pow(1 - p, 3);
+    const val = Math.round(start + (end - start) * eased);
+    dom.hudScoreVal.textContent = val.toLocaleString();
+    if (p < 1) requestAnimationFrame(step);
+    else state.displayedScore = end;
+  }
+  requestAnimationFrame(step);
+}
+
+function spawnFloatingReaction({ emoji, fromName = '', fromAvatar = '' }) {
+  audioEngine.playSfx('pop');
+  const el = document.createElement('div');
+  el.className = 'float-react-bubble';
+  el.style.left = `${16 + Math.random() * 68}%`;
+  el.innerHTML = `<span class="float-react-emoji">${escapeHtml(emoji)}</span>${
+    fromName ? `<span>${escapeHtml(fromAvatar)} ${escapeHtml(fromName)}</span>` : ''
+  }`;
+  dom.floatingReactions.appendChild(el);
+  setTimeout(() => el.remove(), 2500);
+}
+
 function extractDominantColor(imgEl) {
   try {
     const c = document.createElement('canvas');
@@ -421,14 +603,12 @@ function extractDominantColor(imgEl) {
     if (count > 3) {
       return `${Math.round(r / count)}, ${Math.round(g / count)}, ${Math.round(b / count)}`;
     }
-  } catch {
-    // Graceful fallback if artwork server blocks pixel read
-  }
+  } catch {}
   return '245, 166, 35';
 }
 
 // ============================================================================
-// Confetti Celebration Engine (Lightweight 60fps Canvas)
+// Confetti Engine
 // ============================================================================
 
 const confettiParticles = [];
@@ -464,7 +644,6 @@ function animateConfetti() {
   const canvas = dom.confettiCanvas;
   const ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-
   for (let i = confettiParticles.length - 1; i >= 0; i--) {
     const p = confettiParticles[i];
     p.x += p.vx;
@@ -485,18 +664,47 @@ function animateConfetti() {
     ctx.fillRect(-p.size / 2, -p.size / 3, p.size, p.size * 0.62);
     ctx.restore();
   }
-
-  if (confettiParticles.length > 0) {
-    confettiRaf = requestAnimationFrame(animateConfetti);
-  } else {
+  if (confettiParticles.length > 0) confettiRaf = requestAnimationFrame(animateConfetti);
+  else {
     confettiRaf = null;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
   }
 }
 
 // ============================================================================
-// Apply Settings & Localization
+// Settings, Profile & Localization
 // ============================================================================
+
+function getPlayerProfile() {
+  const typed = dom.vsNicknameInput?.value.trim();
+  const name = typed || profile.name || (settings.lang === 'id' ? 'Pemain' : 'Listener');
+  return { name: name.slice(0, 18), avatar: profile.avatar || '🎧' };
+}
+
+function renderProfilePicker() {
+  dom.avatarPicker.innerHTML = '';
+  AVATAR_OPTIONS.forEach((em) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `avatar-opt ${profile.avatar === em ? 'active' : ''}`;
+    btn.textContent = em;
+    btn.addEventListener('click', () => {
+      profile.avatar = em;
+      saveProfile(profile);
+      audioEngine.playSfx('tick');
+      renderProfilePicker();
+    });
+    dom.avatarPicker.appendChild(btn);
+  });
+  dom.vsNicknameInput.value = profile.name || '';
+  updateRankPill();
+}
+
+function updateRankPill() {
+  const stats = loadStats();
+  const rank = getRankBadge(stats.vsElo);
+  dom.vsRankPill.textContent = `${rank.icon} ${rank.label} · ${stats.vsElo} ELO`;
+}
 
 function applySettingsToDom() {
   dom.html.lang = settings.lang;
@@ -509,7 +717,6 @@ function applySettingsToDom() {
   audioEngine.setSfxEnabled(settings.sfx);
   audioEngine.setStyle(settings.style);
 
-  // Sync settings controls
   dom.quickVolumeSlider.value = settings.volume;
   dom.settingsVolumeSlider.value = settings.volume;
   dom.settingsVolumeVal.textContent = `${Math.round(settings.volume * 100)}%`;
@@ -534,18 +741,16 @@ function applySettingsToDom() {
 
 function syncSegGroup(container, dataAttr, activeVal) {
   container.querySelectorAll('.seg-btn').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset[dataAttr] === activeVal);
+    btn.classList.toggle('active', btn.dataset[dataAttr] === String(activeVal));
   });
 }
 
 function applyTranslations() {
   document.querySelectorAll('[data-i18n]').forEach((el) => {
-    const key = el.getAttribute('data-i18n');
-    el.textContent = t(key);
+    el.textContent = t(el.getAttribute('data-i18n'));
   });
   document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
-    const key = el.getAttribute('data-i18n-placeholder');
-    el.placeholder = t(key);
+    el.placeholder = t(el.getAttribute('data-i18n-placeholder'));
   });
   dom.langBadge.textContent = t('langSwitch');
 
@@ -553,25 +758,20 @@ function applyTranslations() {
   renderTimelineAxis();
   updateStageReadout();
   updateSkipButtonLabel();
-  if (state.mode === 'daily' && !dom.dailyIntroView.classList.contains('hidden')) {
-    renderDailyLobby();
-  }
-  if (state.mode === 'archive' && !dom.archiveView.classList.contains('hidden')) {
-    renderArchiveGrid();
-  }
+  if (state.mode === 'daily' && !dom.dailyIntroView.classList.contains('hidden')) renderDailyLobby();
+  if (state.mode === 'archive' && !dom.archiveView.classList.contains('hidden')) renderArchiveGrid();
   if (state.customArtist) {
     dom.customArtistBannerText.textContent = t('artistCustomActive', { name: state.customArtist.name });
   }
 }
 
 // ============================================================================
-// Timeline & Waveform Rendering
+// Timeline & 60fps Radial Visualizer + Progress Arc + Versus Live Clock Loop
 // ============================================================================
 
 let waveformBarEls = [];
 
 function initTimelineDOM() {
-  // 72 waveform bars
   dom.waveformBars.innerHTML = '';
   waveformBarEls = [];
   for (let i = 0; i < 72; i++) {
@@ -582,7 +782,6 @@ function initTimelineDOM() {
     waveformBarEls.push(bar);
   }
 
-  // Stage milestone divider ticks
   dom.stageTicks.innerHTML = '';
   let acc = 0;
   for (let i = 0; i < STAGES.length - 1; i++) {
@@ -592,7 +791,6 @@ function initTimelineDOM() {
     tick.style.left = `${acc}%`;
     dom.stageTicks.appendChild(tick);
   }
-
   renderTimelineAxis();
 }
 
@@ -614,16 +812,13 @@ function renderTimelineAxis() {
 function applyWaveformPeaks(peaks) {
   const arr = peaks && peaks.length === 72 ? peaks : new Array(72).fill(0.32);
   waveformBarEls.forEach((el, i) => {
-    const h = Math.round(16 + arr[i] * 82);
-    el.style.height = `${h}%`;
+    el.style.height = `${Math.round(16 + arr[i] * 82)}%`;
   });
 }
 
 function updateTimelineMask(playheadPct = 0) {
   const unlockedPct =
-    state.roundStatus === 'won' || state.roundStatus === 'lost'
-      ? 100
-      : stageEndPct(state.stageIndex);
+    state.roundStatus === 'won' || state.roundStatus === 'lost' ? 100 : stageEndPct(state.stageIndex);
 
   dom.unlockedMask.style.width = `${unlockedPct}%`;
   dom.lockedVeil.style.left = `${unlockedPct}%`;
@@ -637,10 +832,6 @@ function updateTimelineMask(playheadPct = 0) {
     el.classList.toggle('played', isPlayed);
   });
 }
-
-// ============================================================================
-// 60fps Live Audio Reactive Visualizer Loop (Radial Canvas + Spotlight + Playhead)
-// ============================================================================
 
 let smoothEnergy = 0;
 let idlePhase = 0;
@@ -659,12 +850,10 @@ function startVisualLoop() {
     const targetEnergy = audioEngine.isPlaying ? metrics.energy : 0;
     smoothEnergy += (targetEnergy - smoothEnergy) * 0.22;
 
-    // Modulate overhead spotlight subtly to real bass/energy
     if (settings.spotlight === 'real') {
       dom.html.style.setProperty('--spot-energy', smoothEnergy.toFixed(3));
     }
 
-    // Draw crisp radial frequency ring around Play Disc
     ctx.clearRect(0, 0, 280, 280);
     const cx = 140;
     const cy = 140;
@@ -687,33 +876,35 @@ function startVisualLoop() {
       let mag = 0.08 + Math.sin(idlePhase + i * 0.35) * 0.04;
       if (audioEngine.isPlaying && metrics.bins) {
         const binIdx = Math.floor((i / barCount) * 44) + 2;
-        const binVal = (metrics.bins[binIdx] || 0) / 255;
-        mag = Math.max(0.1, Math.pow(binVal, 1.15));
+        mag = Math.max(0.1, Math.pow((metrics.bins[binIdx] || 0) / 255, 1.15));
       } else if (audioEngine.isPlaying) {
         mag = 0.28 + Math.abs(Math.sin(idlePhase * 4.5 + i * 0.7)) * 0.45;
       }
 
-      const len = 6 + mag * (audioEngine.isPlaying ? 38 : 10);
-      const x1 = cx + Math.cos(theta) * baseR;
-      const y1 = cy + Math.sin(theta) * baseR;
-      const x2 = cx + Math.cos(theta) * (baseR + len);
-      const y2 = cy + Math.sin(theta) * (baseR + len);
-
+      const len = 6 + mag * (audioEngine.isPlaying ? 36 : 10);
       ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
+      ctx.moveTo(cx + Math.cos(theta) * baseR, cy + Math.sin(theta) * baseR);
+      ctx.lineTo(cx + Math.cos(theta) * (baseR + len), cy + Math.sin(theta) * (baseR + len));
       ctx.strokeStyle = accentHex;
       ctx.globalAlpha = audioEngine.isPlaying ? 0.35 + mag * 0.65 : 0.22;
       ctx.lineWidth = settings.style === 'arcade' ? 3.2 : 2.3;
       ctx.lineCap = settings.style === 'arcade' ? 'butt' : 'round';
       ctx.stroke();
     }
-    ctx.globalAlpha = 1;
 
-    // Update Playhead & Live Timer during Clue Playback
+    // Precision Sweeping Circular Progress Arc around the Play Disc!
     if (audioEngine.isPlaying && audioEngine.playMode === 'clue') {
       const elapsed = audioEngine.getElapsedSec();
       const targetDur = STAGES[state.stageIndex]?.seconds || 0.1;
+      const frac = Math.min(1, elapsed / targetDur);
+      ctx.globalAlpha = 0.95;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 61, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2);
+      ctx.strokeStyle = accentHex;
+      ctx.lineWidth = 3.2;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+
       const pct = timeToProgressPct(Math.min(elapsed, targetDur));
       dom.playheadCursor.classList.add('active');
       dom.playheadCursor.style.left = `${pct}%`;
@@ -722,12 +913,15 @@ function startVisualLoop() {
     } else if (audioEngine.isPlaying && audioEngine.playMode === 'preview') {
       const totalDur = state.loadedAudio?.duration || 30;
       const pos = Math.min(totalDur, audioEngine.playOffsetSec + audioEngine.getElapsedSec());
-      const pct = (pos / totalDur) * 100;
-      dom.fpProgressFill.style.width = `${pct}%`;
+      dom.fpProgressFill.style.width = `${(pos / totalDur) * 100}%`;
       dom.fpTimeLabel.textContent = `${formatClock(pos)} / ${formatClock(totalDur)}`;
     } else {
       dom.playheadCursor.classList.remove('active');
     }
+    ctx.globalAlpha = 1;
+
+    // Live Online / AI Versus Round Countdown Clock & Buzz Cooldown
+    updateLiveVersusClocks();
 
     requestAnimationFrame(frame);
   }
@@ -735,44 +929,123 @@ function startVisualLoop() {
   requestAnimationFrame(frame);
 }
 
+function updateLiveVersusClocks() {
+  if (state.mode === 'online_vs' && onlineRoom.state) {
+    const rs = onlineRoom.state;
+    const now = onlineRoom.getNowSynced();
+    if (rs.phase === 'playing' && rs.roundEndsAt) {
+      const sec = Math.max(0, Math.ceil((rs.roundEndsAt - now) / 1000));
+      const urgent = sec <= 8;
+      dom.vsClockPill.textContent = `${sec}s`;
+      dom.vsClockPill.classList.toggle('urgent', urgent);
+      dom.vsRoomTimerPill.textContent = `${sec}s`;
+      dom.vsRoomTimerPill.classList.toggle('urgent', urgent);
+
+      if (rs.suddenDeathTriggered) {
+        dom.vsAlertStrip.textContent = t('vsSuddenCountdown', { sec });
+        dom.vsAlertStrip.classList.remove('hidden');
+        dom.vsAlertStrip.classList.add('urgent');
+      }
+      if (state.buzzCooldownEnd > Date.now()) {
+        const w = ((state.buzzCooldownEnd - Date.now()) / 1000).toFixed(1);
+        dom.submitGuessBtn.disabled = true;
+        dom.roundPromptHint.textContent = t('vsBuzzCooldown', { sec: w });
+      }
+    } else if (rs.phase === 'round_result' && rs.nextRoundAt) {
+      const sec = Math.max(0, Math.ceil((rs.nextRoundAt - now) / 1000));
+      dom.vsClockPill.classList.remove('urgent');
+      dom.vsClockPill.textContent = `NEXT ${sec}s`;
+      dom.vsRoomTimerPill.classList.remove('urgent');
+      dom.vsRoomTimerPill.textContent = `NEXT ${sec}s`;
+      if (!onlineRoom.isHost) {
+        dom.nextSongBtnText.textContent = t('vsNextRoundAuto', { sec });
+      } else {
+        dom.nextSongBtnText.textContent = `${t('vsNextRoundNow')} (${sec}s)`;
+      }
+    }
+  } else if (state.mode === 'ai_vs') {
+    if (state.roundStatus === 'playing' && state.aiRoundEndsAt) {
+      const sec = Math.max(0, Math.ceil((state.aiRoundEndsAt - Date.now()) / 1000));
+      dom.vsClockPill.textContent = `${sec}s`;
+      dom.vsClockPill.classList.toggle('urgent', sec <= 8);
+      if (state.aiSuddenTriggered) {
+        dom.vsAlertStrip.textContent = t('vsSuddenCountdown', { sec });
+        dom.vsAlertStrip.classList.remove('hidden');
+        dom.vsAlertStrip.classList.add('urgent');
+      }
+    } else if (state.roundStatus === 'won' || state.roundStatus === 'lost') {
+      dom.vsClockPill.classList.remove('urgent');
+      dom.vsClockPill.textContent = `R${state.aiRoundIdx + 1}`;
+    }
+  }
+}
+
 // ============================================================================
-// Catalog Filtering & Smart Pool Selection
+// Catalog Filtering, Quick Mixes & Pool Picking
 // ============================================================================
 
-function getFilteredPool() {
-  if (state.customArtist) {
-    return state.customArtist.tracks;
-  }
+function getFilteredPool(customOverrides = null) {
+  if (!customOverrides && state.customArtist) return state.customArtist.tracks;
+  const f = customOverrides || state.filters;
   return CATALOG.filter((s) => {
-    if (state.filters.difficulty !== 'all' && s.difficulty !== state.filters.difficulty) return false;
-    if (state.filters.region !== 'all' && s.region !== state.filters.region) return false;
-    if (state.filters.genre !== 'all' && s.genre !== state.filters.genre) return false;
-    if (state.filters.era !== 'all' && s.era !== state.filters.era) return false;
-    if (state.filters.artist !== 'all') {
-      if (s.featuredArtist !== state.filters.artist && !s.artist.toLowerCase().includes(state.filters.artist.toLowerCase())) {
-        return false;
-      }
+    if (f.difficulty && f.difficulty !== 'all' && s.difficulty !== f.difficulty) return false;
+    if (f.region && f.region !== 'all' && s.region !== f.region) return false;
+    if (f.genre && f.genre !== 'all' && s.genre !== f.genre) return false;
+    if (f.era && f.era !== 'all' && s.era !== f.era) return false;
+    if (f.artist && f.artist !== 'all') {
+      if (s.featuredArtist !== f.artist && !s.artist.toLowerCase().includes(f.artist.toLowerCase())) return false;
     }
     return true;
   });
 }
 
+function pickRandomTrackList(count, filterObj = {}) {
+  let pool = getFilteredPool(filterObj);
+  if (pool.length < count) pool = CATALOG;
+  const shuffled = [...pool].sort(() => Math.random() - 0.5);
+  return shuffled.slice(0, count);
+}
+
 function updatePoolCountUI() {
   const pool = getFilteredPool();
   dom.poolCountBadge.textContent = t('songsInPool', { count: pool.length });
-  const hasAnyFilter =
+  const hasAny =
     state.filters.difficulty !== 'all' ||
     state.filters.region !== 'all' ||
     state.filters.genre !== 'all' ||
     state.filters.era !== 'all' ||
-    state.filters.artist !== 'all';
-  dom.clearFiltersBtn.classList.toggle('hidden', !hasAnyFilter && !state.customArtist);
+    state.filters.artist !== 'all' ||
+    Boolean(state.customArtist);
+  dom.clearFiltersBtn.classList.toggle('hidden', !hasAny);
+}
+
+function applyQuickMix(mixKey) {
+  audioEngine.playSfx('tick');
+  if (state.activeMix === mixKey) {
+    resetAllFilters();
+    return;
+  }
+  const preset = QUICK_MIXES[mixKey];
+  if (!preset) return;
+  state.activeMix = mixKey;
+  state.customArtist = null;
+  dom.customArtistBanner.classList.add('hidden');
+  state.filters = { ...preset, artist: 'all' };
+
+  dom.diffPills.forEach((p) => p.classList.toggle('active', p.dataset.diff === state.filters.difficulty));
+  dom.regionFilter.value = state.filters.region;
+  dom.genreFilter.value = state.filters.genre;
+  dom.eraFilter.value = state.filters.era;
+  dom.artistFilter.value = 'all';
+  dom.quickMixRow.querySelectorAll('.mix-chip').forEach((c) => c.classList.toggle('active', c.dataset.mix === mixKey));
+
+  state.nextPreloadedTrack = null;
+  startUnlimitedRound(false);
 }
 
 function pickNextUnlimitedTrack() {
   const pool = getFilteredPool();
   if (!pool.length) return null;
-
   let candidates = pool.filter((s) => !state.recentIds.includes(s.id));
   if (!candidates.length) {
     state.recentIds = state.track ? [state.track.id] : [];
@@ -781,9 +1054,7 @@ function pickNextUnlimitedTrack() {
   }
   const choice = candidates[Math.floor(Math.random() * candidates.length)];
   state.recentIds.push(choice.id);
-  if (state.recentIds.length > Math.min(80, Math.floor(pool.length * 0.75))) {
-    state.recentIds.shift();
-  }
+  if (state.recentIds.length > Math.min(80, Math.floor(pool.length * 0.75))) state.recentIds.shift();
   return choice;
 }
 
@@ -791,7 +1062,6 @@ function pickSurvivalTrack() {
   const cleared = state.survivalHistory.filter((h) => h.won).length;
   const targetDiff =
     cleared < 2 ? 'easy' : cleared < 5 ? 'medium' : cleared < 8 ? 'hard' : cleared < 11 ? 'expert' : 'impossible';
-
   let pool = CATALOG.filter((s) => s.difficulty === targetDiff && !state.survivalUsedIds.has(s.id));
   if (!pool.length) pool = CATALOG.filter((s) => !state.survivalUsedIds.has(s.id));
   if (!pool.length) {
@@ -806,7 +1076,6 @@ function pickSurvivalTrack() {
 function pickPartyTrack() {
   let pool = CATALOG.filter((s) => {
     if (state.partyRegion !== 'all' && s.region !== state.partyRegion) return false;
-    // Keep party rounds energetic & fun (avoid extreme deep-cut impossible tracks)
     if (s.difficulty === 'impossible') return false;
     return !state.partyUsedIds.has(s.id);
   });
@@ -820,30 +1089,32 @@ function pickPartyTrack() {
 }
 
 // ============================================================================
-// Core Round Lifecycle
+// Core Round Lifecycle (Shared across Solo, Daily, Survival, Local & Online VS)
 // ============================================================================
 
-function beginRound(track, { autoPlay = false } = {}) {
+function beginRound(track, { autoPlay = false, resetAttempts = true } = {}) {
   audioEngine.stop();
   state.isFullPreviewPlaying = false;
   state.track = track;
   state.loadedAudio = null;
-  state.attempts = [];
+  if (resetAttempts) state.attempts = [];
   state.roundStatus = 'playing';
   state.roundScore = 0;
   state.wonStageIndex = null;
   state.selectedTrack = null;
   state.suggestions = [];
   state.highlightedIdx = -1;
+  state.buzzCooldownEnd = 0;
 
   const activeStages = getActiveStageIndices();
   state.stageIndex = activeStages[0] ?? 0;
 
-  // Reset visual state cleanly
+  const isVs = state.mode === 'online_vs' || state.mode === 'ai_vs';
+
   setSpotlightTint('245, 166, 35');
   setArtworkWash('245, 166, 35', 0);
   dom.gameConsole.classList.remove('win-flash', 'instant-flash', 'shake');
-  dom.stageHeadline.classList.remove('hidden');
+  dom.stageHeadline.classList.toggle('hidden', isVs);
   dom.statusReadout.classList.remove('hidden');
   dom.timelineWrap.classList.remove('hidden');
   dom.playDiscBtn.classList.remove('hidden', 'is-playing');
@@ -854,7 +1125,14 @@ function beginRound(track, { autoPlay = false } = {}) {
   dom.guessTrail.classList.remove('hidden');
   dom.revealArea.classList.add('hidden');
   dom.playbackStrip.classList.remove('hidden');
-  dom.guessTrail.innerHTML = '';
+  dom.vsWaitingBanner.classList.add('hidden');
+  dom.vsAlertStrip.classList.add('hidden');
+  dom.vsRoundStandings.classList.add('hidden');
+  dom.vsReactionBar.classList.toggle('hidden', !isVs);
+  dom.hudLeaveVsBtn.classList.toggle('hidden', !isVs);
+  dom.revealSecondaryActions.classList.toggle('hidden', isVs);
+
+  if (resetAttempts) dom.guessTrail.innerHTML = '';
   dom.revealAttemptsBar.innerHTML = '';
   dom.guessInput.value = '';
   dom.clearSearchBtn.classList.add('hidden');
@@ -869,7 +1147,6 @@ function beginRound(track, { autoPlay = false } = {}) {
   updateSkipButtonLabel();
   setPlayButtonVisual('idle');
 
-  // Quietly start decoding current track immediately if AudioContext already unlocked
   audioEngine
     .loadTrack(track)
     .then((loaded) => {
@@ -881,17 +1158,16 @@ function beginRound(track, { autoPlay = false } = {}) {
     })
     .catch(() => {});
 
-  // Background preload upcoming track for seamless zero-wait Next Song!
   queueNextPreload();
-
-  if (autoPlay) {
-    playCurrentClue();
-  }
+  if (autoPlay) playCurrentClue();
 }
 
 function queueNextPreload() {
   if (state.mode === 'daily' || state.mode === 'archive') {
     const nextT = state.dailyTracks[state.dailyRoundIdx + 1];
+    if (nextT) audioEngine.preloadTrack(nextT);
+  } else if (state.mode === 'ai_vs') {
+    const nextT = state.aiTracks[state.aiRoundIdx + 1];
     if (nextT) audioEngine.preloadTrack(nextT);
   } else if (state.mode === 'unlimited' && !state.challenge) {
     const pool = getFilteredPool();
@@ -904,7 +1180,6 @@ function queueNextPreload() {
 }
 
 function setPlayButtonVisual(mode) {
-  // mode: 'idle' | 'loading' | 'playing'
   dom.playIconSvg.classList.toggle('hidden', mode !== 'idle');
   dom.stopIconSvg.classList.toggle('hidden', mode !== 'playing');
   dom.discSpinner.classList.toggle('hidden', mode !== 'loading');
@@ -923,12 +1198,14 @@ function updateStageReadout() {
 }
 
 function updateSkipButtonLabel() {
-  const nextIdx = getNextStageIndex(state.stageIndex);
-  if (nextIdx !== null) {
-    dom.skipBtnText.textContent = t('skipBtn', { next: getStageLabel(nextIdx) });
-  } else {
-    dom.skipBtnText.textContent = t('giveUpBtn');
+  if (state.mode === 'online_vs' && onlineRoom.state?.config?.ruleset === 'buzz') {
+    dom.skipBtn.disabled = true;
+    dom.skipBtnText.textContent = t('vsBuzzSyncedHint', { stage: getStageLabel(state.stageIndex) });
+    return;
   }
+  dom.skipBtn.disabled = false;
+  const nextIdx = getNextStageIndex(state.stageIndex);
+  dom.skipBtnText.textContent = nextIdx !== null ? t('skipBtn', { next: getStageLabel(nextIdx) }) : t('giveUpBtn');
 }
 
 async function playCurrentClue() {
@@ -945,6 +1222,8 @@ async function playCurrentClue() {
   const st = STAGES[state.stageIndex];
   const cueMode = state.challenge ? state.challenge.cueMode : settings.cueMode;
 
+  triggerShockwave();
+  haptic(12);
   state.isAudioLoading = true;
   setPlayButtonVisual('loading');
   dom.roundPromptHint.textContent = t('loadingAudio');
@@ -987,13 +1266,11 @@ async function toggleFullPreview(seekSec = null) {
     updateFullPreviewUI(false);
     return;
   }
-
   try {
-    const startAt = seekSec !== null ? seekSec : 0;
     const loaded = await audioEngine.playSlice(state.track, {
       durationSec: 30,
       mode: 'preview',
-      startAtSec: startAt,
+      startAtSec: seekSec !== null ? seekSec : 0,
       onEnded: () => {
         state.isFullPreviewPlaying = false;
         updateFullPreviewUI(false);
@@ -1003,9 +1280,7 @@ async function toggleFullPreview(seekSec = null) {
     state.loadedAudio = loaded;
     state.isFullPreviewPlaying = true;
     updateFullPreviewUI(true);
-  } catch {
-    showToast(t('audioError'), 'warn');
-  }
+  } catch {}
 }
 
 function updateFullPreviewUI(playing) {
@@ -1021,29 +1296,36 @@ function updateFullPreviewUI(playing) {
 
 function handleSkip() {
   if (state.roundStatus !== 'playing') return;
+
+  // Online Versus delegates skip to Host Authority
+  if (state.mode === 'online_vs') {
+    if (onlineRoom.state?.config?.ruleset === 'buzz') return;
+    audioEngine.stop();
+    setPlayButtonVisual('idle');
+    onlineRoom.requestSkip();
+    return;
+  }
+
   audioEngine.stop();
   setPlayButtonVisual('idle');
 
   const nextIdx = getNextStageIndex(state.stageIndex);
-  appendAttemptRow({
-    stageIndex: state.stageIndex,
-    type: 'skipped',
-    text: t('skippedTag'),
-  });
+  appendAttemptRow({ stageIndex: state.stageIndex, type: 'skipped', text: t('skippedTag') });
 
   if (nextIdx === null) {
     audioEngine.playSfx('lose');
-    finishRound(false);
+    if (state.mode === 'ai_vs') handleAiPlayerFinished(false);
+    else finishRound(false);
     return;
   }
 
   audioEngine.playSfx('skip');
   state.stageIndex = nextIdx;
+  if (state.mode === 'ai_vs') renderAiDuelBar();
   renderTimelineAxis();
   updateTimelineMask(0);
   updateStageReadout();
   updateSkipButtonLabel();
-  // Auto-play newly revealed longer clip seamlessly!
   playCurrentClue();
 }
 
@@ -1052,11 +1334,20 @@ function handleSubmitGuess() {
   const rawInput = dom.guessInput.value.trim();
   if (!rawInput && !state.selectedTrack) return;
 
-  const candidate = state.selectedTrack || {
-    id: null,
-    title: rawInput,
-    artist: '',
-  };
+  const candidate = state.selectedTrack || { id: null, title: rawInput, artist: '' };
+
+  // Online Versus delegates guess validation to Host Authority (zero spoilers!)
+  if (state.mode === 'online_vs') {
+    if (state.buzzCooldownEnd > Date.now()) return;
+    onlineRoom.notifyTyping(false);
+    onlineRoom.submitGuess(candidate);
+    dom.guessInput.value = '';
+    dom.clearSearchBtn.classList.add('hidden');
+    state.selectedTrack = null;
+    dom.submitGuessBtn.disabled = true;
+    hideSuggestions();
+    return;
+  }
 
   const verdict = evaluateGuess(candidate, state.track, settings.easySearch);
   audioEngine.stop();
@@ -1069,12 +1360,13 @@ function handleSubmitGuess() {
       text: state.track.title,
       artist: state.track.artist,
     });
+    haptic([18, 45, 25]);
     audioEngine.playSfx(state.stageIndex === 0 ? 'instant' : 'win');
-    finishRound(true);
+    if (state.mode === 'ai_vs') handleAiPlayerFinished(true);
+    else finishRound(true);
     return;
   }
 
-  // Wrong or Warm Artist Match
   const isWarm = verdict.status === 'warm-artist';
   appendAttemptRow({
     stageIndex: state.stageIndex,
@@ -1089,7 +1381,7 @@ function handleSubmitGuess() {
   dom.submitGuessBtn.disabled = true;
   hideSuggestions();
 
-  // Tactile feedback
+  haptic(35);
   dom.gameConsole.classList.remove('shake');
   void dom.gameConsole.offsetWidth;
   dom.gameConsole.classList.add('shake');
@@ -1104,11 +1396,13 @@ function handleSubmitGuess() {
   const nextIdx = getNextStageIndex(state.stageIndex);
   if (nextIdx === null) {
     audioEngine.playSfx('lose');
-    finishRound(false);
+    if (state.mode === 'ai_vs') handleAiPlayerFinished(false);
+    else finishRound(false);
     return;
   }
 
   state.stageIndex = nextIdx;
+  if (state.mode === 'ai_vs') renderAiDuelBar();
   renderTimelineAxis();
   updateTimelineMask(0);
   updateStageReadout();
@@ -1120,13 +1414,10 @@ function appendAttemptRow({ stageIndex, type, text, artist = '' }) {
   state.attempts.push({ stageIndex, type, text, artist });
   const row = document.createElement('div');
   row.className = `guess-row ${type}`;
-
-  const iconSymbol =
-    type === 'correct' ? '✓' : type === 'warm-artist' ? '~' : type === 'wrong' ? '✕' : '→';
+  const iconSymbol = type === 'correct' ? '✓' : type === 'warm-artist' ? '~' : type === 'wrong' ? '✕' : '→';
 
   const main = document.createElement('div');
   main.className = 'guess-row-main';
-
   const icon = document.createElement('span');
   icon.className = 'guess-status-icon';
   icon.textContent = iconSymbol;
@@ -1146,7 +1437,6 @@ function appendAttemptRow({ stageIndex, type, text, artist = '' }) {
     warm.textContent = ` · ${t('warmArtistTag')}`;
     textWrap.appendChild(warm);
   }
-
   main.append(icon, textWrap);
 
   const stageTag = document.createElement('span');
@@ -1157,38 +1447,125 @@ function appendAttemptRow({ stageIndex, type, text, artist = '' }) {
   dom.guessTrail.appendChild(row);
 }
 
-function finishRound(won) {
+function renderRevealShell({ won, stageIndex, roundScore, track, vsStandingsHtml = null, nextCtaText = null, nextDisabled = false }) {
   state.roundStatus = won ? 'won' : 'lost';
-  state.wonStageIndex = won ? state.stageIndex : null;
+  state.wonStageIndex = won ? stageIndex : null;
+  state.roundScore = roundScore;
+  state.track = track;
 
-  const currentStreakForScore =
-    state.mode === 'survival' ? state.survivalStreak : state.unlimitedStreak;
+  if (won) {
+    const isInstant = stageIndex === 0;
+    setSpotlightTint(isInstant ? '245, 166, 35' : '38, 207, 132');
+    dom.gameConsole.classList.add(isInstant ? 'instant-flash' : 'win-flash');
+    launchConfetti(isInstant);
+    popScoreDelta(roundScore, isInstant);
+  } else {
+    setSpotlightTint('229, 83, 75');
+  }
 
+  dom.playDiscBtn.classList.add('hidden');
+  dom.stageHeadline.classList.add('hidden');
+  dom.statusReadout.classList.add('hidden');
+  dom.timelineWrap.classList.add('hidden');
+  dom.playheadCursor.classList.remove('active');
+  dom.vsWaitingBanner.classList.add('hidden');
+  dom.vsAlertStrip.classList.add('hidden');
+
+  dom.revealArtworkWrap.classList.remove('hidden');
+  dom.revealArtworkImg.onload = () => {
+    const rgb = extractDominantColor(dom.revealArtworkImg);
+    setArtworkWash(rgb, 1);
+  };
+  dom.revealArtworkImg.src = track.artwork || '';
+  requestAnimationFrame(() => dom.revealArtworkWrap.classList.add('show-vinyl'));
+
+  dom.guessArea.classList.add('hidden');
+  dom.guessTrail.classList.add('hidden');
+  dom.playbackStrip.classList.add('hidden');
+  dom.revealArea.classList.remove('hidden');
+
+  dom.revealAttemptsBar.innerHTML = '';
+  state.attempts.forEach((att) => {
+    const pill = document.createElement('span');
+    pill.className = `attempt-pill ${att.type}`;
+    const sym = att.type === 'correct' ? '✓' : att.type === 'warm-artist' ? '~' : att.type === 'wrong' ? '✕' : '→';
+    pill.textContent = `${sym} ${getStageLabel(att.stageIndex)}`;
+    dom.revealAttemptsBar.appendChild(pill);
+  });
+
+  if (vsStandingsHtml) {
+    dom.vsRoundStandings.innerHTML = vsStandingsHtml;
+    dom.vsRoundStandings.classList.remove('hidden');
+  } else {
+    dom.vsRoundStandings.classList.add('hidden');
+  }
+
+  if (won) {
+    const verdictKey =
+      stageIndex === 0 ? 'winInstant' : stageIndex === 1 ? 'winFast' : stageIndex <= 3 ? 'winMid' : 'winLate';
+    dom.revealVerdictBadge.textContent = t(verdictKey);
+    dom.revealVerdictBadge.className = `verdict-badge ${stageIndex === 0 ? 'instant' : 'win'}`;
+    dom.revealPointsPill.textContent = `+${roundScore.toLocaleString()} ${t('pts')}`;
+  } else {
+    dom.revealVerdictBadge.textContent = t('lostHeading');
+    dom.revealVerdictBadge.className = 'verdict-badge lost';
+    dom.revealPointsPill.textContent = `0 ${t('pts')}`;
+  }
+
+  dom.revealTitle.textContent = track.title;
+  dom.revealArtist.textContent = track.artist;
+  dom.revealMetaTags.innerHTML = '';
+  const tags = [
+    track.year ? String(track.year) : null,
+    track.genre ? t('genre' + track.genre.charAt(0).toUpperCase() + track.genre.slice(1)) : null,
+    getDiffLabel(track.difficulty || 'medium'),
+  ].filter(Boolean);
+  tags.forEach((tag) => {
+    const span = document.createElement('span');
+    span.className = 'meta-chip';
+    span.textContent = tag;
+    dom.revealMetaTags.appendChild(span);
+  });
+
+  const qStr = encodeURIComponent(`${track.title} ${track.artist}`);
+  dom.appleMusicLink.href = track.appleUrl || `https://music.apple.com/search?term=${qStr}`;
+  dom.spotifyLink.href = `https://open.spotify.com/search/${qStr}`;
+  dom.youtubeLink.href = `https://www.youtube.com/results?search_query=${qStr}`;
+
+  dom.nextSongBtn.disabled = Boolean(nextDisabled);
+  if (nextCtaText) dom.nextSongBtnText.textContent = nextCtaText;
+
+  dom.fpProgressFill.style.width = '0%';
+  dom.fpTimeLabel.textContent = `0:00 / 0:30`;
+  updateFullPreviewUI(false);
+  updateHud();
+  toggleFullPreview(0);
+}
+
+function finishRound(won) {
+  const streakBase = state.mode === 'survival' ? state.survivalStreak : state.unlimitedStreak;
   const scoreInfo = won
     ? calculateRoundScore({
         stageIndex: state.stageIndex,
         difficulty: state.track.difficulty || 'medium',
-        streak: currentStreakForScore,
+        streak: streakBase,
         mode: state.mode,
       })
-    : { total: 0, base: 0, streakBonus: 0, mult: 1 };
+    : { total: 0 };
 
-  state.roundScore = scoreInfo.total;
-
-  // Record global stats (skip archive replays & party rounds to keep personal stats pure)
   if (state.mode !== 'archive' && state.mode !== 'party') {
     recordRoundStat({
       won,
-      stageIndex: state.wonStageIndex,
+      stageIndex: won ? state.stageIndex : null,
       difficulty: state.track.difficulty,
+      genre: state.track.genre,
     });
   }
 
-  // Update mode-specific progress
   if (state.mode === 'unlimited') {
     if (won) {
       state.unlimitedStreak += 1;
-      state.unlimitedScore += state.roundScore;
+      state.unlimitedScore += scoreInfo.total;
     } else {
       state.unlimitedStreak = 0;
     }
@@ -1200,8 +1577,8 @@ function finishRound(won) {
       artwork: state.track.artwork,
       diff: state.track.difficulty,
       won,
-      stageIndex: state.wonStageIndex,
-      score: state.roundScore,
+      stageIndex: won ? state.stageIndex : null,
+      score: scoreInfo.total,
     });
     if (state.mode === 'daily') {
       const done = state.dailyResults.length >= state.dailyTracks.length;
@@ -1217,13 +1594,9 @@ function finishRound(won) {
         finalizeDailyStreak(state.dailyDateKey);
         updateDailyNavDot();
       }
-    } else if (state.mode === 'archive') {
-      const done = state.dailyResults.length >= state.dailyTracks.length;
-      if (done) {
-        const total = state.dailyResults.reduce((a, b) => a + b.score, 0);
-        const wonCount = state.dailyResults.filter((r) => r.won).length;
-        saveArchiveRecord(state.dailyDateKey, total, wonCount);
-      }
+    } else if (state.mode === 'archive' && state.dailyResults.length >= state.dailyTracks.length) {
+      const total = state.dailyResults.reduce((a, b) => a + b.score, 0);
+      saveArchiveRecord(state.dailyDateKey, total, state.dailyResults.filter((r) => r.won).length);
     }
   } else if (state.mode === 'survival') {
     state.survivalHistory.push({
@@ -1231,134 +1604,58 @@ function finishRound(won) {
       artist: state.track.artist,
       artwork: state.track.artwork,
       won,
-      stageIndex: state.wonStageIndex,
-      score: state.roundScore,
+      stageIndex: won ? state.stageIndex : null,
+      score: scoreInfo.total,
     });
     if (won) {
       state.survivalStreak += 1;
-      state.survivalScore += state.roundScore;
+      state.survivalScore += scoreInfo.total;
     } else {
       state.survivalStreak = 0;
       state.survivalLives = Math.max(0, state.survivalLives - 1);
     }
     if (state.survivalLives <= 0) {
-      const wonCount = state.survivalHistory.filter((h) => h.won).length;
-      recordSurvivalBest(state.survivalScore, wonCount);
+      recordSurvivalBest(state.survivalScore, state.survivalHistory.filter((h) => h.won).length);
     }
   } else if (state.mode === 'party') {
     const activePlayer = state.partyPlayers[state.partyTurnIndex % state.partyPlayers.length];
     if (won) {
-      activePlayer.score += state.roundScore;
+      activePlayer.score += scoreInfo.total;
       activePlayer.wins += 1;
     }
   }
 
-  // Visual celebrations & spotlight tint
-  if (won) {
-    const isInstant = state.wonStageIndex === 0;
-    setSpotlightTint(isInstant ? '245, 166, 35' : '38, 207, 132');
-    dom.gameConsole.classList.add(isInstant ? 'instant-flash' : 'win-flash');
-    launchConfetti(isInstant);
-  } else {
-    setSpotlightTint('229, 83, 75');
-  }
-
-  // Reveal Artwork + Spinning Vinyl + Ambient Color Wash
-  dom.playDiscBtn.classList.add('hidden');
-  dom.stageHeadline.classList.add('hidden');
-  dom.statusReadout.classList.add('hidden');
-  dom.timelineWrap.classList.add('hidden');
-  dom.playheadCursor.classList.remove('active');
-  dom.revealArtworkWrap.classList.remove('hidden');
-  dom.revealArtworkImg.onload = () => {
-    const rgb = extractDominantColor(dom.revealArtworkImg);
-    setArtworkWash(rgb, 1);
-  };
-  dom.revealArtworkImg.src = state.track.artwork || '';
-  requestAnimationFrame(() => {
-    dom.revealArtworkWrap.classList.add('show-vinyl');
-  });
-
-  // Populate Reveal Card & compact inline attempt summary
-  dom.guessArea.classList.add('hidden');
-  dom.guessTrail.classList.add('hidden');
-  dom.playbackStrip.classList.add('hidden');
-  dom.revealArea.classList.remove('hidden');
-
-  dom.revealAttemptsBar.innerHTML = '';
-  state.attempts.forEach((att) => {
-    const pill = document.createElement('span');
-    pill.className = `attempt-pill ${att.type}`;
-    const sym = att.type === 'correct' ? '✓' : att.type === 'warm-artist' ? '~' : att.type === 'wrong' ? '✕' : '→';
-    pill.textContent = `${sym} ${getStageLabel(att.stageIndex)}`;
-    dom.revealAttemptsBar.appendChild(pill);
-  });
-
-  if (won) {
-    const verdictKey =
-      state.wonStageIndex === 0
-        ? 'winInstant'
-        : state.wonStageIndex === 1
-        ? 'winFast'
-        : state.wonStageIndex <= 3
-        ? 'winMid'
-        : 'winLate';
-    dom.revealVerdictBadge.textContent = t(verdictKey);
-    dom.revealVerdictBadge.className = `verdict-badge ${state.wonStageIndex === 0 ? 'instant' : 'win'}`;
-    dom.revealPointsPill.textContent = `+${state.roundScore.toLocaleString()} ${t('pts')}`;
-  } else {
-    dom.revealVerdictBadge.textContent = t('lostHeading');
-    dom.revealVerdictBadge.className = 'verdict-badge lost';
-    dom.revealPointsPill.textContent = `0 ${t('pts')}`;
-  }
-
-  dom.revealTitle.textContent = state.track.title;
-  dom.revealArtist.textContent = state.track.artist;
-  dom.revealMetaTags.innerHTML = '';
-  const tags = [
-    state.track.year ? String(state.track.year) : null,
-    state.track.genre ? t('genre' + state.track.genre.charAt(0).toUpperCase() + state.track.genre.slice(1)) : null,
-    getDiffLabel(state.track.difficulty || 'medium'),
-  ].filter(Boolean);
-  tags.forEach((tag) => {
-    const span = document.createElement('span');
-    span.className = 'meta-chip';
-    span.textContent = tag;
-    dom.revealMetaTags.appendChild(span);
-  });
-
-  // Streaming deep links
-  const queryStr = encodeURIComponent(`${state.track.title} ${state.track.artist}`);
-  dom.appleMusicLink.href = state.track.appleUrl || `https://music.apple.com/search?term=${queryStr}`;
-  dom.spotifyLink.href = `https://open.spotify.com/search/${queryStr}`;
-  dom.youtubeLink.href = `https://www.youtube.com/results?search_query=${queryStr}`;
-
-  // Configure Next Song CTA label according to mode
+  let nextText = t('nextSong');
   if (state.mode === 'daily' || state.mode === 'archive') {
     const isLast = state.dailyRoundIdx >= state.dailyTracks.length - 1;
-    dom.nextSongBtnText.textContent = isLast ? t('dailyViewBreakdown') : `${t('nextSong')} (${state.dailyRoundIdx + 2}/5)`;
+    nextText = isLast ? t('dailyViewBreakdown') : `${t('nextSong')} (${state.dailyRoundIdx + 2}/5)`;
   } else if (state.mode === 'survival') {
-    dom.nextSongBtnText.textContent = state.survivalLives <= 0 ? t('survivalGameOver') : t('nextSong');
+    nextText = state.survivalLives <= 0 ? t('survivalGameOver') : t('nextSong');
   } else if (state.mode === 'party') {
-    const isLastTurn = state.partyTurnIndex >= state.partyTotalTurns - 1;
-    dom.nextSongBtnText.textContent = isLastTurn ? t('partyFinish') : t('partyNextTurn');
-  } else {
-    dom.nextSongBtnText.textContent = t('nextSong');
+    nextText = state.partyTurnIndex >= state.partyTotalTurns - 1 ? t('partyFinish') : t('partyNextTurn');
   }
 
-  dom.fpProgressFill.style.width = '0%';
-  dom.fpTimeLabel.textContent = `0:00 / 0:30`;
-  updateFullPreviewUI(false);
-  updateHud();
-
-  // Auto-play full 30s celebration preview cleanly so player hears the hook!
-  toggleFullPreview(0);
+  renderRevealShell({
+    won,
+    stageIndex: state.stageIndex,
+    roundScore: scoreInfo.total,
+    track: state.track,
+    nextCtaText: nextText,
+  });
 }
 
 function handleNextAction() {
   audioEngine.stop();
   audioEngine.playSfx('tick');
 
+  if (state.mode === 'online_vs') {
+    if (onlineRoom.isHost) onlineRoom.triggerNextRoundNow();
+    return;
+  }
+  if (state.mode === 'ai_vs') {
+    advanceAiMatch();
+    return;
+  }
   if (state.challenge) {
     clearChallengeMode();
     startUnlimitedRound(false);
@@ -1391,46 +1688,886 @@ function handleNextAction() {
     state.partyTurnIndex += 1;
     if (state.partyTurnIndex >= state.partyTotalTurns) {
       renderPartyPodium();
-      showView('party');
+      showView('versus');
       launchConfetti(true);
     } else {
       renderPartyGate();
-      showView('party');
+      showView('versus');
     }
   }
 }
 
 // ============================================================================
-// HUD & View Navigation
+// ONLINE MULTIPLAYER CONTROLLER (WebRTC P2P Room + 1v1 + Party 2-16)
 // ============================================================================
+
+function setupOnlineRoomCallbacks() {
+  onlineRoom.onStateChange = (rs) => {
+    dom.onlineLiveDot.classList.toggle('hidden', !rs);
+    if (!rs) {
+      state.lastOnlinePhase = null;
+      if (state.mode === 'online_vs') {
+        state.mode = 'versus';
+        renderVersusHub();
+        showView('versus');
+      }
+      return;
+    }
+
+    if (rs.phase === 'lobby') {
+      audioEngine.stop();
+      state.mode = 'versus';
+      state.vsSubTab = 'online';
+      state.onlineEloAppliedForMatch = false;
+      state.lastOnlinePhase = 'lobby';
+      state.lastOnlineRoundIdx = -1;
+      state.lastOnlineBuzzStage = -1;
+      state.lastSuddenAlertRound = -1;
+      renderOnlineLobby(rs);
+      showView('versus');
+      return;
+    }
+
+    if (rs.phase === 'finished') {
+      audioEngine.stop();
+      state.mode = 'versus';
+      state.lastOnlinePhase = 'finished';
+      renderOnlineFinishedPodium(rs);
+      showView('versus');
+      return;
+    }
+
+    // Active Match Phases: 'loading' | 'countdown' | 'playing' | 'round_result'
+    state.mode = 'online_vs';
+    dom.modeTabs.forEach((tab) => tab.classList.toggle('active', tab.dataset.mode === 'versus'));
+    dom.filterSection.classList.add('hidden');
+    dom.emptyPoolCard.classList.add('hidden');
+    dom.gameConsole.classList.remove('hidden');
+    showView('play');
+
+    renderOnlineLiveHud(rs);
+
+    if (rs.phase === 'loading') {
+      const isNewRound = state.lastOnlinePhase !== 'loading' || state.lastOnlineRoundIdx !== rs.roundIndex;
+      state.lastOnlinePhase = 'loading';
+      state.lastOnlineRoundIdx = rs.roundIndex;
+      state.lastOnlineCountdown = null;
+      state.lastOnlineBuzzStage = 0;
+
+      dom.vsOverlay.classList.remove('hidden');
+      dom.vsOverlayTag.textContent = `${t('roundLabel').toUpperCase()} ${rs.roundIndex + 1} / ${rs.totalRounds}`;
+      dom.vsOverlayBig.textContent = '⋯';
+      dom.vsOverlaySub.textContent = t('vsSyncingAudio');
+
+      if (isNewRound && rs.currentTrackPublic) {
+        audioEngine.stop();
+        beginRound(rs.currentTrackPublic, { autoPlay: false, resetAttempts: true });
+        audioEngine
+          .loadTrack(rs.currentTrackPublic)
+          .catch(() => null)
+          .finally(() => {
+            onlineRoom.notifyAudioReady(rs.roundIndex);
+          });
+      }
+      return;
+    }
+
+    if (rs.phase === 'countdown') {
+      state.lastOnlinePhase = 'countdown';
+      dom.vsOverlay.classList.remove('hidden');
+      dom.vsOverlayTag.textContent = `${t('roundLabel').toUpperCase()} ${rs.roundIndex + 1} / ${rs.totalRounds}`;
+      if (state.lastOnlineCountdown !== rs.countdownValue) {
+        state.lastOnlineCountdown = rs.countdownValue;
+        dom.vsOverlayBig.textContent = String(rs.countdownValue);
+        dom.vsOverlayBig.style.animation = 'none';
+        void dom.vsOverlayBig.offsetWidth;
+        dom.vsOverlayBig.style.animation = '';
+        dom.vsOverlaySub.textContent = t('vsGetReady');
+        audioEngine.playSfx('countdown');
+      }
+      return;
+    }
+
+    if (rs.phase === 'playing') {
+      const justStarted = state.lastOnlinePhase !== 'playing';
+      state.lastOnlinePhase = 'playing';
+      dom.vsOverlay.classList.add('hidden');
+
+      const me = onlineRoom.getMe();
+      const isBuzz = rs.config.ruleset === 'buzz';
+
+      if (justStarted) {
+        audioEngine.playSfx('go');
+        if (me?.eliminated) {
+          enterWaitingState(t('vsSpectating'), true);
+        } else {
+          // Immediately play 0.1s opening clue!
+          playCurrentClue();
+        }
+      }
+
+      if (rs.suddenDeathTriggered && state.lastSuddenAlertRound !== rs.roundIndex) {
+        state.lastSuddenAlertRound = rs.roundIndex;
+        audioEngine.playSfx('alert');
+      }
+
+      // First-to-Buzz synced clue stage progression across all screens!
+      if (isBuzz && rs.syncedBuzzStage !== state.lastOnlineBuzzStage) {
+        state.lastOnlineBuzzStage = rs.syncedBuzzStage;
+        state.stageIndex = rs.syncedBuzzStage;
+        renderTimelineAxis();
+        updateTimelineMask(0);
+        updateStageReadout();
+        updateSkipButtonLabel();
+        if (!justStarted && state.roundStatus === 'playing') {
+          audioEngine.playSfx('skip');
+          playCurrentClue();
+        }
+      }
+      return;
+    }
+
+    if (rs.phase === 'round_result') {
+      const justRevealed = state.lastOnlinePhase !== 'round_result';
+      state.lastOnlinePhase = 'round_result';
+      dom.vsOverlay.classList.add('hidden');
+      if (justRevealed && rs.currentTrackRevealed) {
+        renderOnlineRoundReveal(rs);
+      }
+    }
+  };
+
+  onlineRoom.onGuessFeedback = (fb) => {
+    if (!fb || state.mode !== 'online_vs') return;
+
+    if (fb.result === 'correct') {
+      audioEngine.stop();
+      setPlayButtonVisual('idle');
+      haptic([18, 45, 25]);
+      audioEngine.playSfx(fb.stageIndex === 0 ? 'instant' : 'win');
+      appendAttemptRow({
+        stageIndex: fb.stageIndex,
+        type: 'correct',
+        text: `${t('correctTag')} (+${fb.points} ${t('pts')})`,
+      });
+      popScoreDelta(fb.points, fb.stageIndex === 0);
+      enterWaitingState(t('vsSolvedWait'), false);
+      return;
+    }
+
+    if (fb.result === 'skipped') {
+      audioEngine.playSfx('skip');
+      appendAttemptRow({ stageIndex: state.stageIndex, type: 'skipped', text: t('skippedTag') });
+      state.stageIndex = fb.newStageIndex;
+      renderTimelineAxis();
+      updateTimelineMask(0);
+      updateStageReadout();
+      updateSkipButtonLabel();
+      playCurrentClue();
+      return;
+    }
+
+    if (fb.result === 'gave_up' || fb.result === 'out_of_tries') {
+      audioEngine.stop();
+      setPlayButtonVisual('idle');
+      audioEngine.playSfx('lose');
+      if (fb.candidate?.title) {
+        appendAttemptRow({
+          stageIndex: fb.stageIndex ?? state.stageIndex,
+          type: 'wrong',
+          text: fb.candidate.title,
+          artist: fb.candidate.artist || '',
+        });
+      }
+      enterWaitingState(t('vsFailedWait'), true);
+      return;
+    }
+
+    if (fb.result === 'cooldown') {
+      showToast(t('vsBuzzCooldown', { sec: (fb.waitMs / 1000).toFixed(1) }), 'warn');
+      return;
+    }
+
+    // Wrong or Warm Artist
+    const isWarm = fb.result === 'warm-artist';
+    haptic(35);
+    dom.gameConsole.classList.remove('shake');
+    void dom.gameConsole.offsetWidth;
+    dom.gameConsole.classList.add('shake');
+
+    appendAttemptRow({
+      stageIndex: fb.stageIndex,
+      type: isWarm ? 'warm-artist' : 'wrong',
+      text: fb.candidate?.title || '?',
+      artist: fb.candidate?.artist || '',
+    });
+
+    if (isWarm) {
+      audioEngine.playSfx('warm');
+      showToast(t('warmArtistHint', { artist: fb.artist }), 'warn');
+    } else {
+      audioEngine.playSfx('wrong');
+    }
+
+    if (fb.cooldownMs) {
+      state.buzzCooldownEnd = Date.now() + fb.cooldownMs;
+    } else if (typeof fb.newStageIndex === 'number') {
+      state.stageIndex = fb.newStageIndex;
+      renderTimelineAxis();
+      updateTimelineMask(0);
+      updateStageReadout();
+      updateSkipButtonLabel();
+      playCurrentClue();
+    }
+  };
+
+  onlineRoom.onReaction = (msg) => spawnFloatingReaction(msg);
+
+  onlineRoom.onDisconnect = () => {
+    showToast(t('vsHostLeft'), 'warn');
+    state.mode = 'versus';
+    renderVersusHub();
+    showView('versus');
+  };
+}
+
+function enterWaitingState(msg, isFailed) {
+  state.roundStatus = 'waiting_others';
+  dom.guessArea.classList.add('hidden');
+  dom.vsWaitingBanner.textContent = msg;
+  dom.vsWaitingBanner.classList.toggle('failed', Boolean(isFailed));
+  dom.vsWaitingBanner.classList.remove('hidden');
+}
+
+function renderOnlineLobby(rs) {
+  dom.vsSubTabsWrap.classList.add('hidden');
+  dom.onlineLandingBox.classList.add('hidden');
+  dom.aiRivalBox.classList.add('hidden');
+  dom.localPartyBox.classList.add('hidden');
+  dom.vsFinishedBox.classList.add('hidden');
+  dom.onlineLobbyBox.classList.remove('hidden');
+
+  dom.lobbyCodeDisplay.textContent = rs.code;
+  const maxP = rs.config.format === 'duel' ? 2 : 16;
+  const connected = rs.players.filter((p) => p.connected);
+  dom.lobbyPlayerCount.textContent = `${connected.length} / ${maxP}`;
+
+  dom.lobbyPlayersGrid.innerHTML = '';
+  connected.forEach((p) => {
+    const card = document.createElement('div');
+    card.className = `lobby-player-card ${p.ready ? 'ready' : ''}`;
+    const badgeCls = p.isHost ? 'host' : p.ready ? 'ready' : '';
+    const badgeTxt = p.isHost ? 'HOST' : p.ready ? 'READY' : 'WAIT';
+    card.innerHTML = `
+      <span class="lp-avatar">${escapeHtml(p.avatar)}</span>
+      <div class="lp-meta">
+        <strong>${escapeHtml(p.name)}${p.id === onlineRoom.myId ? ' (You)' : ''}</strong>
+        <span class="lp-sub">${p.elo} ELO · ${p.pingMs}ms</span>
+      </div>
+      <span class="lp-badge ${badgeCls}">${badgeTxt}</span>
+    `;
+    dom.lobbyPlayersGrid.appendChild(card);
+  });
+
+  // Sync ruleset & config selectors
+  dom.lobbyRulesetGrid.querySelectorAll('.ruleset-card').forEach((card) => {
+    card.classList.toggle('active', card.dataset.ruleset === rs.config.ruleset);
+    card.disabled = !onlineRoom.isHost;
+  });
+  dom.vsRoundsSelect.value = String(rs.config.rounds);
+  dom.vsTimerSelect.value = String(rs.config.roundSeconds);
+  dom.vsRegionSelect.value = rs.config.region;
+  dom.vsDiffSelect.value = rs.config.difficulty;
+
+  [dom.vsRoundsSelect, dom.vsTimerSelect, dom.vsRegionSelect, dom.vsDiffSelect].forEach((sel) => {
+    sel.disabled = !onlineRoom.isHost;
+  });
+
+  if (onlineRoom.isHost) {
+    dom.startOnlineMatchBtn.classList.remove('hidden');
+    dom.guestReadyBtn.classList.add('hidden');
+    dom.lobbyFooterHint.textContent = connected.length < 2 ? t('vsNeedMorePlayers') : '';
+  } else {
+    dom.startOnlineMatchBtn.classList.add('hidden');
+    dom.guestReadyBtn.classList.remove('hidden');
+    const me = onlineRoom.getMe();
+    dom.guestReadyBtn.textContent = me?.ready ? t('vsUnreadyBtn') : t('vsReadyBtn');
+    dom.lobbyFooterHint.textContent = t('vsWaitingHost');
+  }
+}
+
+function formatPlayerLiveStatus(p) {
+  if (p.eliminated) return { text: '💀 Out', cls: 'failed' };
+  if (p.status === 'solved') return { text: t('vsStatusSolved', { stage: getStageLabel(p.solvedStage ?? 0) }), cls: 'solved' };
+  if (p.status === 'failed') return { text: t('vsStatusFailed'), cls: 'failed' };
+  if (p.status === 'typing') return { text: t('vsStatusTyping'), cls: 'typing' };
+  if (p.status === 'warm') return { text: t('vsStatusWarm'), cls: 'warm' };
+  return { text: t('vsStatusListening', { stage: getStageLabel(p.stageIndex ?? 0) }), cls: '' };
+}
+
+function renderOnlineLiveHud(rs) {
+  const me = onlineRoom.getMe();
+  const others = onlineRoom.getOpponents();
+
+  // 1v1 Head-to-Head Duel Bar vs 3-16 Party Room Roster
+  if (rs.players.length <= 2) {
+    dom.vsDuelBar.classList.remove('hidden');
+    dom.vsRosterWrap.classList.add('hidden');
+
+    if (me) {
+      const ms = formatPlayerLiveStatus(me);
+      dom.duelMeAvatar.textContent = me.avatar;
+      dom.duelMeName.textContent = me.name;
+      dom.duelMeScore.textContent = me.score.toLocaleString();
+      dom.duelMeStatus.textContent = ms.text;
+      dom.duelMeStatus.className = `duel-status ${ms.cls}`;
+    }
+
+    const opp = others[0];
+    if (opp) {
+      const os = formatPlayerLiveStatus(opp);
+      dom.duelOppAvatar.textContent = opp.avatar;
+      dom.duelOppName.textContent = opp.name;
+      dom.duelOppScore.textContent = opp.score.toLocaleString();
+      dom.duelOppStatus.textContent = os.text;
+      dom.duelOppStatus.className = `duel-status ${os.cls}`;
+    } else {
+      dom.duelOppAvatar.textContent = '🎧';
+      dom.duelOppName.textContent = 'Solo Test';
+      dom.duelOppScore.textContent = '0';
+      dom.duelOppStatus.textContent = '—';
+    }
+
+    const totalScore = (me?.score || 0) + (opp?.score || 0);
+    const pct = totalScore > 0 ? Math.max(10, Math.min(90, Math.round(((me?.score || 0) / totalScore) * 100))) : 50;
+    dom.duelTugFill.style.width = `${pct}%`;
+  } else {
+    dom.vsDuelBar.classList.add('hidden');
+    dom.vsRosterWrap.classList.remove('hidden');
+
+    const sorted = [...rs.players].sort((a, b) => b.score - a.score);
+    dom.vsRosterStrip.innerHTML = '';
+    sorted.forEach((p) => {
+      const chip = document.createElement('span');
+      const st = formatPlayerLiveStatus(p);
+      chip.className = `roster-chip ${p.id === onlineRoom.myId ? 'me' : ''} ${p.status === 'solved' ? 'solved' : ''} ${p.eliminated ? 'eliminated' : ''}`;
+      const hearts = rs.config.ruleset === 'knockout' ? ` ${'❤️'.repeat(Math.max(0, p.lives))}` : '';
+      chip.innerHTML = `<span>${escapeHtml(p.avatar)} ${escapeHtml(p.name)}${hearts}</span><strong>${p.score.toLocaleString()}</strong><span>${escapeHtml(st.text)}</span>`;
+      dom.vsRosterStrip.appendChild(chip);
+    });
+  }
+
+  updateHud();
+}
+
+function renderOnlineRoundReveal(rs) {
+  const me = onlineRoom.getMe();
+  const track = rs.currentTrackRevealed;
+  const won = me?.status === 'solved';
+
+  if (me && !me.eliminated) {
+    recordRoundStat({
+      won,
+      stageIndex: won ? me.solvedStage : null,
+      difficulty: track.difficulty,
+      genre: track.genre,
+    });
+  }
+
+  const winner = rs.players.find((p) => p.id === rs.roundWinnerId);
+  const banner = winner
+    ? `<div class="vs-round-winner-banner">⚡ ${escapeHtml(
+        t('vsRoundWinner', {
+          name: winner.name,
+          stage: getStageLabel(winner.solvedStage ?? 0),
+          time: ((winner.solvedAtMs || 1000) / 1000).toFixed(1),
+        })
+      )}</div>`
+    : `<div class="vs-round-winner-banner">${escapeHtml(t('vsNobodySolved'))}</div>`;
+
+  const rows = [...rs.players]
+    .sort((a, b) => b.roundPoints - a.roundPoints || b.score - a.score)
+    .map((p) => {
+      const right =
+        p.status === 'solved'
+          ? `${getStageLabel(p.solvedStage ?? 0)} · +${p.roundPoints}`
+          : p.eliminated
+          ? '💀 OUT'
+          : '✕ 0';
+      return `<div class="vs-round-row">
+        <div class="vs-round-row-left"><span>${escapeHtml(p.avatar)}</span><strong>${escapeHtml(p.name)}</strong><span class="lp-sub">(${p.score.toLocaleString()})</span></div>
+        <span class="vs-round-row-right ${p.status === 'solved' ? 'solved' : 'failed'}">${escapeHtml(right)}</span>
+      </div>`;
+    })
+    .join('');
+
+  renderRevealShell({
+    won,
+    stageIndex: won ? me.solvedStage : 4,
+    roundScore: me?.roundPoints || 0,
+    track,
+    vsStandingsHtml: banner + rows,
+    nextCtaText: onlineRoom.isHost ? t('vsNextRoundNow') : t('vsNextRoundAuto', { sec: 7 }),
+    nextDisabled: !onlineRoom.isHost,
+  });
+}
+
+function renderOnlineFinishedPodium(rs) {
+  dom.vsSubTabsWrap.classList.add('hidden');
+  dom.onlineLandingBox.classList.add('hidden');
+  dom.onlineLobbyBox.classList.add('hidden');
+  dom.aiRivalBox.classList.add('hidden');
+  dom.localPartyBox.classList.add('hidden');
+  dom.vsFinishedBox.classList.remove('hidden');
+
+  const ranked = [...rs.players].sort((a, b) => b.score - a.score || b.wins - a.wins);
+  const me = onlineRoom.getMe();
+  const topScore = ranked[0]?.score || 0;
+  const isTie = ranked.length > 1 && ranked[1].score === topScore;
+
+  // Apply ELO update once for multi-player online matches
+  dom.vsEloDeltaBadge.classList.add('hidden');
+  if (!state.onlineEloAppliedForMatch && ranked.length >= 2 && me) {
+    state.onlineEloAppliedForMatch = true;
+    const opps = onlineRoom.getOpponents();
+    const avgOppElo = opps.reduce((s, o) => s + (o.elo || 1000), 0) / Math.max(1, opps.length);
+    const outcome = isTie && me.score === topScore ? 'draw' : ranked[0].id === me.id ? 'win' : 'loss';
+    const res = recordVersusOutcome({ outcome, opponentElo: avgOppElo });
+    const sign = res.delta >= 0 ? '+' : '';
+    dom.vsEloDeltaBadge.textContent = t('vsEloChange', { elo: res.newElo, delta: `${sign}${res.delta}` });
+    dom.vsEloDeltaBadge.classList.remove('hidden');
+    updateRankPill();
+  }
+
+  dom.vsFinishedEyebrow.textContent = `${rs.code} · ${rs.totalRounds} ROUNDS`;
+  if (me && ranked[0]?.id === me.id && !isTie) {
+    dom.vsFinishedTitle.textContent = t('vsYouWonMatch');
+    launchConfetti(true);
+  } else if (isTie) {
+    dom.vsFinishedTitle.textContent = t('vsDrawMatch');
+  } else {
+    dom.vsFinishedTitle.textContent = t('vsYouLostMatch');
+  }
+  dom.vsFinishedSubtitle.textContent = `🏆 ${ranked[0]?.avatar || ''} ${ranked[0]?.name || ''} — ${topScore.toLocaleString()} ${t('pts')}`;
+
+  renderPodiumColumns(dom.vsPodiumStage, ranked);
+  renderFinalStandingsList(dom.vsFinalStandings, ranked);
+  renderMatchHistoryRecap(dom.vsMatchHistoryList, rs.roundHistory);
+
+  dom.vsRematchBtn.classList.toggle('hidden', !onlineRoom.isHost);
+  dom.vsRematchBtn.textContent = t('vsRematchBtn');
+}
+
+// ============================================================================
+// AI RIVAL 1v1 REAL-TIME SPARRING DUEL (Same Versus Arena HUD & ELO!)
+// ============================================================================
+
+function startAiDuel() {
+  audioEngine.stop();
+  audioEngine.playSfx('tick');
+  const rounds = Number(dom.aiRoundsSelect.value || 5);
+  const region = dom.aiRegionSelect.value || 'all';
+  state.aiTracks = pickRandomTrackList(rounds, { region });
+  state.aiRoundIdx = 0;
+  state.aiMeScore = 0;
+  state.aiOppScore = 0;
+  state.aiHistory = [];
+  state.mode = 'ai_vs';
+
+  dom.modeTabs.forEach((tab) => tab.classList.toggle('active', tab.dataset.mode === 'versus'));
+  dom.filterSection.classList.add('hidden');
+  dom.emptyPoolCard.classList.add('hidden');
+  dom.gameConsole.classList.remove('hidden');
+  showView('play');
+
+  beginAiRound(0);
+}
+
+function beginAiRound(idx) {
+  aiRival.stop();
+  clearTimeout(state.aiTimerHandle);
+
+  const track = state.aiTracks[idx];
+  if (!track) {
+    finishAiMatch();
+    return;
+  }
+
+  state.aiRoundIdx = idx;
+  state.aiMeStatus = 'playing';
+  state.aiMeRoundPts = 0;
+  state.aiMeSolvedStage = null;
+  state.aiMeElapsedMs = null;
+  state.aiOppStatus = 'playing';
+  state.aiOppStage = 0;
+  state.aiOppRoundPts = 0;
+  state.aiOppSolvedStage = null;
+  state.aiOppElapsedMs = null;
+  state.aiSuddenTriggered = false;
+
+  dom.vsDuelBar.classList.remove('hidden');
+  dom.vsRosterWrap.classList.add('hidden');
+  renderAiDuelBar();
+
+  beginRound(track, { autoPlay: false, resetAttempts: true });
+
+  // Crisp 3-2-1 Countdown
+  let count = 3;
+  dom.vsOverlay.classList.remove('hidden');
+  dom.vsOverlayTag.textContent = `${t('roundLabel').toUpperCase()} ${idx + 1} / ${state.aiTracks.length}`;
+  dom.vsOverlaySub.textContent = t('vsGetReady');
+
+  const tickCount = () => {
+    if (state.mode !== 'ai_vs') return;
+    if (count > 0) {
+      dom.vsOverlayBig.textContent = String(count);
+      dom.vsOverlayBig.style.animation = 'none';
+      void dom.vsOverlayBig.offsetWidth;
+      dom.vsOverlayBig.style.animation = '';
+      audioEngine.playSfx('countdown');
+      count -= 1;
+      state.aiTimerHandle = setTimeout(tickCount, 650);
+    } else {
+      dom.vsOverlay.classList.add('hidden');
+      audioEngine.playSfx('go');
+      const roundSec = 30;
+      state.aiRoundStartedAt = Date.now();
+      state.aiRoundEndsAt = state.aiRoundStartedAt + roundSec * 1000;
+      playCurrentClue();
+
+      state.aiTimerHandle = setTimeout(() => endAiRound(), roundSec * 1000 + 60);
+
+      aiRival.scheduleRound({
+        rivalKey: state.aiSelectedKey,
+        track,
+        roundDurationSec: roundSec,
+        onStage: (st) => {
+          state.aiOppStage = st;
+          renderAiDuelBar();
+        },
+        onTyping: (flag) => {
+          if (state.aiOppStatus === 'playing' || state.aiOppStatus === 'typing') {
+            state.aiOppStatus = flag ? 'typing' : 'playing';
+            renderAiDuelBar();
+          }
+        },
+        onSolved: ({ stageIndex, elapsedMs, points }) => {
+          state.aiOppStatus = 'solved';
+          state.aiOppStage = stageIndex;
+          state.aiOppSolvedStage = stageIndex;
+          state.aiOppElapsedMs = elapsedMs;
+          state.aiOppRoundPts = points;
+          state.aiOppScore += points;
+          renderAiDuelBar();
+
+          if (state.aiMeStatus !== 'playing') {
+            endAiRound();
+          } else if (!state.aiSuddenTriggered && state.aiRoundEndsAt - Date.now() > 8500) {
+            state.aiSuddenTriggered = true;
+            state.aiRoundEndsAt = Date.now() + 8000;
+            audioEngine.playSfx('alert');
+            clearTimeout(state.aiTimerHandle);
+            state.aiTimerHandle = setTimeout(() => endAiRound(), 8060);
+          }
+        },
+        onFailed: () => {
+          state.aiOppStatus = 'failed';
+          renderAiDuelBar();
+          if (state.aiMeStatus !== 'playing') endAiRound();
+        },
+        onReaction: (msg) => spawnFloatingReaction(msg),
+      });
+    }
+  };
+  tickCount();
+}
+
+function renderAiDuelBar() {
+  const me = getPlayerProfile();
+  const opp = AI_RIVALS[state.aiSelectedKey] || AI_RIVALS.pro;
+
+  dom.duelMeAvatar.textContent = me.avatar;
+  dom.duelMeName.textContent = me.name;
+  dom.duelMeScore.textContent = state.aiMeScore.toLocaleString();
+  const ms = formatPlayerLiveStatus({
+    status: state.aiMeStatus,
+    stageIndex: state.stageIndex,
+    solvedStage: state.aiMeSolvedStage,
+  });
+  dom.duelMeStatus.textContent = ms.text;
+  dom.duelMeStatus.className = `duel-status ${ms.cls}`;
+
+  dom.duelOppAvatar.textContent = opp.avatar;
+  dom.duelOppName.textContent = opp.name;
+  dom.duelOppScore.textContent = state.aiOppScore.toLocaleString();
+  const os = formatPlayerLiveStatus({
+    status: state.aiOppStatus,
+    stageIndex: state.aiOppStage,
+    solvedStage: state.aiOppSolvedStage,
+  });
+  dom.duelOppStatus.textContent = os.text;
+  dom.duelOppStatus.className = `duel-status ${os.cls}`;
+
+  const total = state.aiMeScore + state.aiOppScore;
+  dom.duelTugFill.style.width = `${total > 0 ? Math.max(10, Math.min(90, Math.round((state.aiMeScore / total) * 100))) : 50}%`;
+}
+
+function handleAiPlayerFinished(won) {
+  const elapsedMs = Math.max(100, Date.now() - state.aiRoundStartedAt);
+  const totalMs = Math.max(1000, state.aiRoundEndsAt - state.aiRoundStartedAt);
+
+  if (won) {
+    const base = STAGES[state.stageIndex]?.basePoints || 200;
+    const mult = DIFF_MULTIPLIERS[state.track.difficulty || 'medium'] || 1;
+    const speedBonus = Math.round(Math.max(0, 1 - elapsedMs / totalMs) * 350);
+    const firstBonus = state.aiOppStatus !== 'solved' ? 150 : 0;
+    const pts = Math.round(base * mult) + speedBonus + firstBonus;
+    state.aiMeStatus = 'solved';
+    state.aiMeSolvedStage = state.stageIndex;
+    state.aiMeElapsedMs = elapsedMs;
+    state.aiMeRoundPts = pts;
+    state.aiMeScore += pts;
+    popScoreDelta(pts, state.stageIndex === 0);
+  } else {
+    state.aiMeStatus = 'failed';
+  }
+  renderAiDuelBar();
+
+  if (state.aiOppStatus === 'solved' || state.aiOppStatus === 'failed') {
+    endAiRound();
+  } else {
+    enterWaitingState(won ? t('vsSolvedWait') : t('vsFailedWait'), !won);
+    if (won && !state.aiSuddenTriggered && state.aiRoundEndsAt - Date.now() > 8500) {
+      state.aiSuddenTriggered = true;
+      state.aiRoundEndsAt = Date.now() + 5500;
+      clearTimeout(state.aiTimerHandle);
+      state.aiTimerHandle = setTimeout(() => endAiRound(), 5550);
+    }
+  }
+}
+
+function endAiRound() {
+  if (state.roundStatus === 'won' || state.roundStatus === 'lost') return;
+  aiRival.stop();
+  clearTimeout(state.aiTimerHandle);
+
+  const me = getPlayerProfile();
+  const opp = AI_RIVALS[state.aiSelectedKey] || AI_RIVALS.pro;
+  const track = state.track;
+  const meWon = state.aiMeStatus === 'solved';
+  if (state.aiOppStatus !== 'solved') state.aiOppStatus = 'failed';
+  renderAiDuelBar();
+
+  recordRoundStat({
+    won: meWon,
+    stageIndex: meWon ? state.aiMeSolvedStage : null,
+    difficulty: track.difficulty,
+    genre: track.genre,
+  });
+
+  state.aiHistory.push({ title: track.title, artist: track.artist, artwork: track.artwork });
+
+  const winnerRow =
+    meWon && (state.aiOppStatus !== 'solved' || state.aiMeElapsedMs <= state.aiOppElapsedMs)
+      ? { name: me.name, stage: state.aiMeSolvedStage, ms: state.aiMeElapsedMs }
+      : state.aiOppStatus === 'solved'
+      ? { name: opp.name, stage: state.aiOppSolvedStage, ms: state.aiOppElapsedMs }
+      : null;
+
+  const banner = winnerRow
+    ? `<div class="vs-round-winner-banner">⚡ ${escapeHtml(
+        t('vsRoundWinner', { name: winnerRow.name, stage: getStageLabel(winnerRow.stage), time: (winnerRow.ms / 1000).toFixed(1) })
+      )}</div>`
+    : `<div class="vs-round-winner-banner">${escapeHtml(t('vsNobodySolved'))}</div>`;
+
+  const rows = [
+    { avatar: me.avatar, name: me.name, score: state.aiMeScore, pts: state.aiMeRoundPts, solved: meWon, st: state.aiMeSolvedStage },
+    { avatar: opp.avatar, name: opp.name, score: state.aiOppScore, pts: state.aiOppRoundPts, solved: state.aiOppStatus === 'solved', st: state.aiOppSolvedStage },
+  ]
+    .map(
+      (p) => `<div class="vs-round-row">
+      <div class="vs-round-row-left"><span>${escapeHtml(p.avatar)}</span><strong>${escapeHtml(p.name)}</strong><span class="lp-sub">(${p.score.toLocaleString()})</span></div>
+      <span class="vs-round-row-right ${p.solved ? 'solved' : 'failed'}">${p.solved ? `${getStageLabel(p.st)} · +${p.pts}` : '✕ 0'}</span>
+    </div>`
+    )
+    .join('');
+
+  const isLast = state.aiRoundIdx >= state.aiTracks.length - 1;
+  renderRevealShell({
+    won: meWon,
+    stageIndex: meWon ? state.aiMeSolvedStage : 4,
+    roundScore: state.aiMeRoundPts,
+    track,
+    vsStandingsHtml: banner + rows,
+    nextCtaText: isLast ? t('partyFinish') : `${t('nextSong')} (${state.aiRoundIdx + 2}/${state.aiTracks.length})`,
+  });
+}
+
+function advanceAiMatch() {
+  if (state.aiRoundIdx < state.aiTracks.length - 1) {
+    beginAiRound(state.aiRoundIdx + 1);
+  } else {
+    finishAiMatch();
+  }
+}
+
+function finishAiMatch() {
+  aiRival.stop();
+  clearTimeout(state.aiTimerHandle);
+  const me = getPlayerProfile();
+  const opp = AI_RIVALS[state.aiSelectedKey] || AI_RIVALS.pro;
+
+  const outcome =
+    state.aiMeScore > state.aiOppScore ? 'win' : state.aiMeScore < state.aiOppScore ? 'loss' : 'draw';
+  const eloRes = recordVersusOutcome({ outcome, opponentElo: opp.elo });
+  updateRankPill();
+
+  const ranked = [
+    { name: me.name, avatar: me.avatar, score: state.aiMeScore, color: '#26cf84' },
+    { name: opp.name, avatar: opp.avatar, score: state.aiOppScore, color: opp.color },
+  ].sort((a, b) => b.score - a.score);
+
+  state.mode = 'versus';
+  dom.vsSubTabsWrap.classList.add('hidden');
+  dom.onlineLandingBox.classList.add('hidden');
+  dom.onlineLobbyBox.classList.add('hidden');
+  dom.aiRivalBox.classList.add('hidden');
+  dom.localPartyBox.classList.add('hidden');
+  dom.vsFinishedBox.classList.remove('hidden');
+
+  dom.vsFinishedEyebrow.textContent = `1v1 VS ${opp.name.toUpperCase()}`;
+  const sign = eloRes.delta >= 0 ? '+' : '';
+  dom.vsEloDeltaBadge.textContent = t('vsEloChange', { elo: eloRes.newElo, delta: `${sign}${eloRes.delta}` });
+  dom.vsEloDeltaBadge.classList.remove('hidden');
+
+  dom.vsFinishedTitle.textContent =
+    outcome === 'win' ? t('vsYouWonMatch') : outcome === 'draw' ? t('vsDrawMatch') : t('vsYouLostMatch');
+  dom.vsFinishedSubtitle.textContent = `${me.avatar} ${state.aiMeScore.toLocaleString()} — ${state.aiOppScore.toLocaleString()} ${opp.avatar}`;
+
+  renderPodiumColumns(dom.vsPodiumStage, ranked);
+  renderFinalStandingsList(dom.vsFinalStandings, ranked);
+  renderMatchHistoryRecap(dom.vsMatchHistoryList, state.aiHistory);
+
+  dom.vsRematchBtn.classList.remove('hidden');
+  dom.vsRematchBtn.textContent = t('aiStartBtn');
+  dom.vsRematchBtn.dataset.rematchType = 'ai';
+  showView('versus');
+  if (outcome === 'win') launchConfetti(true);
+}
+
+// Shared Podium & Recap Helpers
+function renderPodiumColumns(container, ranked) {
+  container.innerHTML = '';
+  const order = ranked.length >= 3 ? [ranked[1], ranked[0], ranked[2]] : [ranked[1], ranked[0]];
+  const classes = ranked.length >= 3 ? ['p2', 'p1', 'p3'] : ['p2', 'p1'];
+  const nums = ranked.length >= 3 ? ['2', '1', '3'] : ['2', '1'];
+  order.forEach((p, i) => {
+    if (!p) return;
+    const col = document.createElement('div');
+    col.className = 'podium-col';
+    col.innerHTML = `
+      <div class="podium-name">${escapeHtml(p.avatar || '')} ${escapeHtml(p.name)}</div>
+      <div class="podium-pts">${p.score.toLocaleString()} ${t('pts')}</div>
+      <div class="podium-block ${classes[i]}">${nums[i]}</div>
+    `;
+    container.appendChild(col);
+  });
+}
+
+function renderFinalStandingsList(container, ranked) {
+  container.innerHTML = '';
+  ranked.forEach((p, idx) => {
+    const li = document.createElement('li');
+    li.className = 'lb-row';
+    li.innerHTML = `
+      <div class="lb-left">
+        <span class="lb-rank">#${idx + 1}</span>
+        <span>${escapeHtml(p.avatar || '')}</span>
+        <strong>${escapeHtml(p.name)}</strong>
+      </div>
+      <span class="lb-score">${p.score.toLocaleString()} ${t('pts')}</span>
+    `;
+    container.appendChild(li);
+  });
+}
+
+function renderMatchHistoryRecap(container, list) {
+  container.innerHTML = '';
+  (list || []).forEach((h, i) => {
+    const div = document.createElement('div');
+    div.className = 'breakdown-item';
+    div.innerHTML = `
+      <div class="breakdown-left">
+        <img class="breakdown-thumb" src="${escapeHtml(h.artwork)}" alt="">
+        <div class="breakdown-song">
+          <strong>#${i + 1} · ${escapeHtml(h.title)}</strong>
+          <span>${escapeHtml(h.artist)}</span>
+        </div>
+      </div>
+    `;
+    container.appendChild(div);
+  });
+}
+
+// ============================================================================
+// Versus Hub Rendering & Navigation
+// ============================================================================
+
+function renderVersusHub() {
+  if (onlineRoom.isActive() && onlineRoom.state?.phase === 'lobby') {
+    renderOnlineLobby(onlineRoom.state);
+    return;
+  }
+
+  dom.vsSubTabsWrap.classList.remove('hidden');
+  dom.onlineLobbyBox.classList.add('hidden');
+  dom.vsFinishedBox.classList.add('hidden');
+  dom.onlineConnectStatus.textContent = '';
+  dom.onlineConnectStatus.classList.remove('error');
+
+  syncSegGroup(dom.vsSubTabs, 'vstab', state.vsSubTab);
+  dom.vsProfileStrip.classList.toggle('hidden', state.vsSubTab === 'local');
+  dom.onlineLandingBox.classList.toggle('hidden', state.vsSubTab !== 'online');
+  dom.aiRivalBox.classList.toggle('hidden', state.vsSubTab !== 'ai');
+  dom.localPartyBox.classList.toggle('hidden', state.vsSubTab !== 'local');
+
+  renderProfilePicker();
+  if (state.vsSubTab === 'local') renderPartySetup();
+}
 
 function showView(viewName) {
   dom.playView.classList.toggle('hidden', viewName !== 'play');
   dom.dailyIntroView.classList.toggle('hidden', viewName !== 'daily');
   dom.archiveView.classList.toggle('hidden', viewName !== 'archive');
   dom.survivalView.classList.toggle('hidden', viewName !== 'survival');
-  dom.partyView.classList.toggle('hidden', viewName !== 'party');
+  dom.versusView.classList.toggle('hidden', viewName !== 'versus');
 }
 
 function switchMode(newMode) {
   audioEngine.stop();
+  aiRival.stop();
+  clearTimeout(state.aiTimerHandle);
   audioEngine.playSfx('tick');
+
+  // If leaving an active online match to another tab, leave cleanly
+  if (newMode !== 'versus' && state.mode === 'online_vs') {
+    onlineRoom.leave();
+  }
+
   state.mode = newMode;
-
-  dom.modeTabs.forEach((tab) => {
-    tab.classList.toggle('active', tab.dataset.mode === newMode);
-  });
-
-  // Show/hide filter bar strictly for Unlimited mode
+  dom.modeTabs.forEach((tab) => tab.classList.toggle('active', tab.dataset.mode === newMode));
   dom.filterSection.classList.toggle('hidden', newMode !== 'unlimited');
   dom.emptyPoolCard.classList.add('hidden');
   dom.gameConsole.classList.remove('hidden');
+  dom.vsDuelBar.classList.add('hidden');
+  dom.vsRosterWrap.classList.add('hidden');
+  dom.vsOverlay.classList.add('hidden');
+  dom.vsReactionBar.classList.add('hidden');
+  dom.hudLeaveVsBtn.classList.add('hidden');
 
   if (newMode === 'unlimited') {
     showView('play');
-    if (state.challenge) {
-      dom.challengeBanner.classList.remove('hidden');
-    }
+    if (state.challenge) dom.challengeBanner.classList.remove('hidden');
     startUnlimitedRound(false);
   } else if (newMode === 'daily') {
     clearChallengeMode(false);
@@ -1446,10 +2583,10 @@ function switchMode(newMode) {
     clearChallengeMode(false);
     renderSurvivalScreen(false);
     showView('survival');
-  } else if (newMode === 'party') {
+  } else if (newMode === 'versus') {
     clearChallengeMode(false);
-    renderPartySetup();
-    showView('party');
+    renderVersusHub();
+    showView('versus');
   }
 }
 
@@ -1470,12 +2607,9 @@ function updateHud() {
       : t('navUnlimited').toUpperCase();
     dom.hudPrimaryLabel.textContent = t('streakLabel');
     dom.hudPrimaryVal.textContent = `${state.unlimitedStreak}`;
-    dom.hudScoreVal.textContent = state.unlimitedScore.toLocaleString();
+    animateScoreValue(state.unlimitedScore);
   } else if (state.mode === 'daily' || state.mode === 'archive') {
-    dom.hudModePill.textContent =
-      state.mode === 'daily'
-        ? `DAILY ${state.dailyRoundIdx + 1}/5`
-        : `${state.dailyDateKey}`;
+    dom.hudModePill.textContent = state.mode === 'daily' ? `DAILY ${state.dailyRoundIdx + 1}/5` : state.dailyDateKey;
     dom.hudDailyDots.classList.remove('hidden');
     dom.hudDailyDots.innerHTML = '';
     for (let i = 0; i < 5; i++) {
@@ -1494,7 +2628,7 @@ function updateHud() {
     const total = state.dailyResults.reduce((a, b) => a + b.score, 0);
     dom.hudPrimaryLabel.textContent = t('roundLabel');
     dom.hudPrimaryVal.textContent = `${state.dailyRoundIdx + 1}/5`;
-    dom.hudScoreVal.textContent = total.toLocaleString();
+    animateScoreValue(total);
   } else if (state.mode === 'survival') {
     dom.hudModePill.textContent = 'SURVIVAL';
     dom.hudLives.classList.remove('hidden');
@@ -1507,7 +2641,7 @@ function updateHud() {
     }
     dom.hudPrimaryLabel.textContent = t('comboLabel');
     dom.hudPrimaryVal.textContent = `${state.survivalStreak}×`;
-    dom.hudScoreVal.textContent = state.survivalScore.toLocaleString();
+    animateScoreValue(state.survivalScore);
   } else if (state.mode === 'party') {
     const player = state.partyPlayers[state.partyTurnIndex % state.partyPlayers.length];
     const roundNum = Math.floor(state.partyTurnIndex / state.partyPlayers.length) + 1;
@@ -1516,20 +2650,24 @@ function updateHud() {
     dom.hudPartyPlayer.innerHTML = `<span class="party-color-dot" style="background:${player.color}"></span><span>${escapeHtml(player.name)}</span>`;
     dom.hudPrimaryLabel.textContent = t('roundLabel');
     dom.hudPrimaryVal.textContent = `${state.partyTurnIndex + 1}/${state.partyTotalTurns}`;
-    dom.hudScoreVal.textContent = player.score.toLocaleString();
+    animateScoreValue(player.score);
+  } else if (state.mode === 'online_vs' && onlineRoom.state) {
+    const rs = onlineRoom.state;
+    const me = onlineRoom.getMe();
+    dom.hudModePill.textContent = `ROOM ${rs.code}`;
+    dom.hudPrimaryLabel.textContent = t('roundLabel');
+    dom.hudPrimaryVal.textContent = `${rs.roundIndex + 1}/${rs.totalRounds}`;
+    animateScoreValue(me?.score || 0);
+  } else if (state.mode === 'ai_vs') {
+    dom.hudModePill.textContent = '1v1 VS AI';
+    dom.hudPrimaryLabel.textContent = t('roundLabel');
+    dom.hudPrimaryVal.textContent = `${state.aiRoundIdx + 1}/${state.aiTracks.length}`;
+    animateScoreValue(state.aiMeScore);
   }
 }
 
-function escapeHtml(s) {
-  return String(s || '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
-}
-
 // ============================================================================
-// Unlimited Mode + Custom Any Artist
+// Unlimited, Daily 5, Archive, Survival & Local Party Helpers
 // ============================================================================
 
 function startUnlimitedRound(autoPlay = false) {
@@ -1556,9 +2694,11 @@ function startUnlimitedRound(autoPlay = false) {
 
 function resetAllFilters() {
   state.filters = { difficulty: 'all', region: 'all', genre: 'all', era: 'all', artist: 'all' };
+  state.activeMix = null;
   state.customArtist = null;
   dom.customArtistBanner.classList.add('hidden');
   dom.diffPills.forEach((p) => p.classList.toggle('active', p.dataset.diff === 'all'));
+  dom.quickMixRow.querySelectorAll('.mix-chip').forEach((c) => c.classList.remove('active'));
   dom.regionFilter.value = 'all';
   dom.genreFilter.value = 'all';
   dom.eraFilter.value = 'all';
@@ -1572,17 +2712,17 @@ async function activateCustomArtist(query) {
   if (!q) return;
   dom.customArtistStatus.textContent = t('artistCustomLoading');
   dom.customArtistSubmitBtn.disabled = true;
-
   try {
-    const country = settings.lang === 'id' ? 'ID' : 'US';
-    const { artistName, tracks } = await buildCustomArtistPool(q, country);
+    const { artistName, tracks } = await buildCustomArtistPool(q, settings.lang === 'id' ? 'ID' : 'US');
     if (!tracks.length) {
       dom.customArtistStatus.textContent = t('artistCustomEmpty');
       return;
     }
     state.customArtist = { name: artistName, tracks };
+    state.activeMix = null;
     state.recentIds = [];
     state.nextPreloadedTrack = null;
+    dom.quickMixRow.querySelectorAll('.mix-chip').forEach((c) => c.classList.remove('active'));
     dom.customArtistBannerText.textContent = t('artistCustomActive', { name: `${artistName} (${tracks.length})` });
     dom.customArtistBanner.classList.remove('hidden');
     closeModal('customArtistModal');
@@ -1600,13 +2740,8 @@ async function activateCustomArtist(query) {
   }
 }
 
-// ============================================================================
-// Daily 5 & Archive Modes
-// ============================================================================
-
 function updateDailyNavDot() {
-  const today = getUtcDateKey();
-  const rec = loadDailyRecord(today);
+  const rec = loadDailyRecord(getUtcDateKey());
   dom.dailyDot.classList.toggle('done', Boolean(rec?.completed));
 }
 
@@ -1620,15 +2755,12 @@ function renderDailyLobby() {
   dom.dailyCountdown.textContent = getDailyCountdown();
   dom.dailyLobbyStreak.textContent = `${stats.dailyStreak}🔥`;
 
-  // Render 5 tier slots
   dom.dailyLobbySlots.innerHTML = '';
   DIFFICULTIES.forEach((diff, idx) => {
     const slot = document.createElement('div');
     slot.className = 'daily-slot-card';
     const r = rec?.results?.[idx];
-    if (r) {
-      slot.classList.add(r.won ? (r.stageIndex === 0 ? 'instant' : 'won') : 'lost');
-    }
+    if (r) slot.classList.add(r.won ? (r.stageIndex === 0 ? 'instant' : 'won') : 'lost');
     slot.innerHTML = `
       <span class="daily-slot-num">#${idx + 1}</span>
       <span class="daily-slot-tier">${escapeHtml(getDiffLabel(diff))}</span>
@@ -1637,13 +2769,13 @@ function renderDailyLobby() {
     dom.dailyLobbySlots.appendChild(slot);
   });
 
-  const totalScore = rec?.totalScore || 0;
-  dom.dailyLobbyScore.textContent = `${totalScore.toLocaleString()} / 6,000`;
+  dom.dailyLobbyScore.textContent = `${(rec?.totalScore || 0).toLocaleString()} / 6,000`;
 
   if (rec?.completed) {
     dom.dailyStartActions.classList.add('hidden');
     dom.dailyCompleteBox.classList.remove('hidden');
     dom.dailyNickRow.classList.toggle('hidden', Boolean(rec.savedToBoard));
+    if (profile.name && !dom.dailyNickInput.value) dom.dailyNickInput.value = profile.name;
 
     dom.dailyBreakdownList.innerHTML = '';
     rec.results.forEach((r, idx) => {
@@ -1667,7 +2799,6 @@ function renderDailyLobby() {
     dom.dailyStartActions.classList.remove('hidden');
     dom.startDailyBtn.textContent = rec?.results?.length ? t('dailyResume') : t('dailyStart');
   }
-
   renderLeaderboard();
 }
 
@@ -1721,7 +2852,6 @@ function renderArchiveGrid() {
   const dates = getPastUtcDates(24);
   const records = loadArchiveRecords();
   dom.archiveGrid.innerHTML = '';
-
   dates.forEach((d) => {
     const rec = records[d];
     const card = document.createElement('div');
@@ -1745,15 +2875,10 @@ function renderArchiveGrid() {
   });
 }
 
-// ============================================================================
-// Survival Mode
-// ============================================================================
-
 function renderSurvivalScreen(showGameOver = false) {
   const stats = loadStats();
   dom.survivalBestScoreVal.textContent = stats.bestSurvivalScore.toLocaleString();
   dom.survivalBestCountVal.textContent = String(stats.bestSurvivalCount);
-
   if (showGameOver) {
     dom.survivalHeading.textContent = t('survivalGameOver');
     dom.survivalResultBox.classList.remove('hidden');
@@ -1768,10 +2893,7 @@ function renderSurvivalScreen(showGameOver = false) {
       div.innerHTML = `
         <div class="breakdown-left">
           <img class="breakdown-thumb" src="${escapeHtml(h.artwork)}" alt="">
-          <div class="breakdown-song">
-            <strong>#${i + 1} · ${escapeHtml(h.title)}</strong>
-            <span>${escapeHtml(h.artist)}</span>
-          </div>
+          <div class="breakdown-song"><strong>#${i + 1} · ${escapeHtml(h.title)}</strong><span>${escapeHtml(h.artist)}</span></div>
         </div>
         <span class="breakdown-score ${cls}">${h.won ? `${getStageLabel(h.stageIndex)} (+${h.score})` : '✕'}</span>
       `;
@@ -1793,7 +2915,6 @@ function startSurvivalRun() {
   state.survivalStreak = 0;
   state.survivalHistory = [];
   state.survivalUsedIds.clear();
-
   dom.filterSection.classList.add('hidden');
   dom.emptyPoolCard.classList.add('hidden');
   dom.gameConsole.classList.remove('hidden');
@@ -1801,16 +2922,10 @@ function startSurvivalRun() {
   beginRound(pickSurvivalTrack(), { autoPlay: false });
 }
 
-// ============================================================================
-// Party Mode (Local 2–8 Players + Podium Celebration)
-// ============================================================================
-
 function renderPartySetup() {
   dom.partySetupBox.classList.remove('hidden');
   dom.partyGateBox.classList.add('hidden');
   dom.partyPodiumBox.classList.add('hidden');
-  dom.partyHeading.textContent = t('partyTitle');
-  dom.partySubtitle.textContent = t('partySubtitle');
 
   dom.partyPlayersInputs.innerHTML = '';
   state.partyPlayers.forEach((p, idx) => {
@@ -1819,11 +2934,7 @@ function renderPartySetup() {
     row.innerHTML = `
       <span class="party-color-dot" style="background:${p.color}"></span>
       <input type="text" maxlength="18" value="${escapeHtml(p.name)}" data-pidx="${idx}">
-      ${
-        state.partyPlayers.length > 2
-          ? `<button type="button" class="icon-btn" data-remove="${idx}" aria-label="Remove">&times;</button>`
-          : ''
-      }
+      ${state.partyPlayers.length > 2 ? `<button type="button" class="icon-btn" data-remove="${idx}" aria-label="Remove">&times;</button>` : ''}
     `;
     row.querySelector('input').addEventListener('input', (e) => {
       state.partyPlayers[idx].name = e.target.value;
@@ -1842,6 +2953,7 @@ function renderPartySetup() {
 
 function startPartyGame() {
   audioEngine.playSfx('tick');
+  state.mode = 'party';
   state.partyPlayers.forEach((p, i) => {
     p.name = p.name.trim() || `Player ${i + 1}`;
     p.score = 0;
@@ -1851,22 +2963,14 @@ function startPartyGame() {
   state.partyTurnIndex = 0;
   state.partyTotalTurns = state.partyPlayers.length * state.partyRoundsPerPlayer;
   state.partyUsedIds.clear();
-  state.partyActive = true;
-
   renderPartyGate();
 }
 
 function renderPartyGate() {
   const player = state.partyPlayers[state.partyTurnIndex % state.partyPlayers.length];
-  const roundNum = Math.floor(state.partyTurnIndex / state.partyPlayers.length) + 1;
-
   dom.partySetupBox.classList.add('hidden');
   dom.partyPodiumBox.classList.add('hidden');
   dom.partyGateBox.classList.remove('hidden');
-
-  dom.partyHeading.textContent = `${t('roundLabel')} ${roundNum} / ${state.partyRoundsPerPlayer}`;
-  dom.partySubtitle.textContent = t('partyTurnOf', { name: player.name });
-
   dom.partyGateAvatar.style.background = player.color;
   dom.partyGateAvatar.textContent = player.name.charAt(0).toUpperCase();
   dom.partyGateTitle.textContent = t('partyPassDevice', { name: player.name });
@@ -1887,45 +2991,12 @@ function renderPartyPodium() {
   dom.partySetupBox.classList.add('hidden');
   dom.partyGateBox.classList.add('hidden');
   dom.partyPodiumBox.classList.remove('hidden');
-
-  dom.partyHeading.textContent = t('partyPodiumTitle');
-  dom.partySubtitle.textContent = `${ranked[0].name} — ${ranked[0].score.toLocaleString()} ${t('pts')}`;
-
-  dom.partyPodiumStage.innerHTML = '';
-  const podiumOrder = ranked.length >= 3 ? [ranked[1], ranked[0], ranked[2]] : [ranked[1], ranked[0]];
-  const podiumClasses = ranked.length >= 3 ? ['p2', 'p1', 'p3'] : ['p2', 'p1'];
-  const podiumNums = ranked.length >= 3 ? ['2', '1', '3'] : ['2', '1'];
-
-  podiumOrder.forEach((p, i) => {
-    if (!p) return;
-    const col = document.createElement('div');
-    col.className = 'podium-col';
-    col.innerHTML = `
-      <div class="podium-name">${escapeHtml(p.name)}</div>
-      <div class="podium-pts">${p.score.toLocaleString()} ${t('pts')}</div>
-      <div class="podium-block ${podiumClasses[i]}">${podiumNums[i]}</div>
-    `;
-    dom.partyPodiumStage.appendChild(col);
-  });
-
-  dom.partyFullStandings.innerHTML = '';
-  ranked.forEach((p, idx) => {
-    const li = document.createElement('li');
-    li.className = 'lb-row';
-    li.innerHTML = `
-      <div class="lb-left">
-        <span class="lb-rank">#${idx + 1}</span>
-        <span class="party-color-dot" style="background:${p.color}"></span>
-        <strong>${escapeHtml(p.name)}</strong>
-      </div>
-      <span class="lb-score">${p.score.toLocaleString()} ${t('pts')}</span>
-    `;
-    dom.partyFullStandings.appendChild(li);
-  });
+  renderPodiumColumns(dom.partyPodiumStage, ranked);
+  renderFinalStandingsList(dom.partyFullStandings, ranked);
 }
 
 // ============================================================================
-// Instant Dual-Source Autocomplete (Curated 490 + Live Apple Music)
+// Autocomplete Search (Dual Curated + Live Apple Music + Upward Flip)
 // ============================================================================
 
 function searchLocalCatalog(query) {
@@ -1934,14 +3005,12 @@ function searchLocalCatalog(query) {
   const source = state.customArtist ? [...state.customArtist.tracks, ...CATALOG] : CATALOG;
   const scored = [];
   const seen = new Set();
-
   for (const s of source) {
     const sig = `${normalizeText(s.title)}::${normalizeText(s.artist)}`;
     if (seen.has(sig)) continue;
     const nt = normalizeText(s.title);
     const na = normalizeText(s.artist);
     const combined = `${nt} ${na}`;
-
     let rank = 0;
     if (nt === nq) rank = 120;
     else if (nt.startsWith(nq)) rank = 95;
@@ -1949,7 +3018,6 @@ function searchLocalCatalog(query) {
     else if (nt.includes(nq)) rank = 65;
     else if (na.includes(nq)) rank = 50;
     else if (nq.split(' ').every((w) => combined.includes(w))) rank = 40;
-
     if (rank > 0) {
       seen.add(sig);
       scored.push({ track: s, rank });
@@ -1964,30 +3032,37 @@ function handleSearchInput() {
   const trimmed = val.trim();
   dom.clearSearchBtn.classList.toggle('hidden', !val.length);
   state.selectedTrack = null;
-  dom.submitGuessBtn.disabled = trimmed.length < 2;
+  dom.submitGuessBtn.disabled = trimmed.length < 2 || state.buzzCooldownEnd > Date.now();
+
+  if (state.mode === 'online_vs' && state.roundStatus === 'playing') {
+    onlineRoom.notifyTyping(trimmed.length > 0);
+    clearTimeout(state.typingDebounce);
+    state.typingDebounce = setTimeout(() => {
+      if (state.mode === 'online_vs') onlineRoom.notifyTyping(false);
+    }, 2400);
+  }
 
   if (trimmed.length < 2) {
     hideSuggestions();
     return;
   }
 
-  // 1. Instant local results (0ms lag!)
   const local = searchLocalCatalog(trimmed);
   state.suggestions = local;
   state.highlightedIdx = local.length ? 0 : -1;
-  renderSuggestions(local, trimmed.length >= 2);
+  renderSuggestions(local, true);
 
-  // 2. Debounced live Apple Music search to cover literally ANY song in existence
   if (state.searchTimer) clearTimeout(state.searchTimer);
   if (state.searchAbort) state.searchAbort.abort();
-
   state.searchTimer = setTimeout(async () => {
     const controller = new AbortController();
     state.searchAbort = controller;
-    const country = settings.lang === 'id' ? 'ID' : 'US';
-    const live = await searchLiveSongs(trimmed, { country, limit: 10, signal: controller.signal });
+    const live = await searchLiveSongs(trimmed, {
+      country: settings.lang === 'id' ? 'ID' : 'US',
+      limit: 10,
+      signal: controller.signal,
+    });
     if (dom.guessInput.value.trim() !== trimmed) return;
-
     const merged = [...local];
     const seen = new Set(merged.map((m) => `${normalizeText(m.title)}::${normalizeText(m.artist)}`));
     for (const item of live) {
@@ -2007,8 +3082,7 @@ function handleSearchInput() {
 function renderSuggestions(list, stillFetchingLive = false) {
   dom.suggestionsList.innerHTML = '';
   const rect = dom.guessInput.getBoundingClientRect();
-  const spaceBelow = window.innerHeight - rect.bottom;
-  dom.suggestionsList.classList.toggle('open-up', spaceBelow < 270);
+  dom.suggestionsList.classList.toggle('open-up', window.innerHeight - rect.bottom < 270);
 
   if (!list.length) {
     const li = document.createElement('li');
@@ -2050,7 +3124,7 @@ function selectSuggestion(track) {
   state.selectedTrack = track;
   dom.guessInput.value = `${track.title} — ${track.artist}`;
   dom.clearSearchBtn.classList.remove('hidden');
-  dom.submitGuessBtn.disabled = false;
+  dom.submitGuessBtn.disabled = state.buzzCooldownEnd > Date.now();
   hideSuggestions();
   dom.guessInput.focus();
 }
@@ -2061,17 +3135,24 @@ function hideSuggestions() {
 }
 
 // ============================================================================
-// Challenge Link & Sharing (Clipboard + PNG Download Card)
+// Deep Links (#room= & #c=), Sharing & Stats Mastery Modal
 // ============================================================================
 
-async function checkIncomingChallengeHash() {
+async function checkIncomingHash() {
+  const roomCode = extractRoomCodeFromHash(window.location.hash);
+  if (roomCode) {
+    state.vsSubTab = 'online';
+    switchMode('versus');
+    dom.joinCodeInput.value = roomCode;
+    dom.joinCodeInput.focus();
+    showToast(`Room ${roomCode}`, 'success');
+    return true;
+  }
+
   const payload = decodeChallengeHash(window.location.hash);
   if (!payload) return false;
-
   let track = CATALOG.find((s) => String(s.id) === String(payload.id));
-  if (!track) {
-    track = await lookupTrackById(payload.id);
-  }
+  if (!track) track = await lookupTrackById(payload.id);
   if (!track) return false;
 
   state.challenge = payload;
@@ -2090,7 +3171,6 @@ async function checkIncomingChallengeHash() {
   } else {
     dom.challengeBannerText.textContent = t('challengeBannerMissed');
   }
-
   showView('play');
   beginRound(track, { autoPlay: false });
   return true;
@@ -2108,7 +3188,6 @@ function clearChallengeMode(clearHash = true) {
 async function copyText(str) {
   try {
     await navigator.clipboard.writeText(str);
-    return true;
   } catch {
     const ta = document.createElement('textarea');
     ta.value = str;
@@ -2116,47 +3195,8 @@ async function copyText(str) {
     ta.select();
     document.execCommand('copy');
     ta.remove();
-    return true;
   }
 }
-
-async function shareCurrentRoundResult() {
-  const grid = formatStageResultGrid(state.attempts, state.wonStageIndex);
-  const won = state.roundStatus === 'won';
-  const stageStr = won ? getStageLabel(state.wonStageIndex) : 'X';
-  const text = `🎧 SongPulse · ${getDiffLabel(state.track.difficulty || 'medium')}\n${grid}  ${stageStr} · +${state.roundScore.toLocaleString()} pts\n🔥 Streak: ${state.unlimitedStreak}`;
-  await copyText(text);
-  showToast(t('copiedResult'), 'success');
-}
-
-async function shareChallengeLink() {
-  if (!state.track) return;
-  const link = encodeChallengePayload({
-    id: state.track.id,
-    stageIndex: state.wonStageIndex,
-    score: state.roundScore,
-    won: state.roundStatus === 'won',
-    cueMode: settings.cueMode,
-  });
-  await copyText(link);
-  showToast(t('copiedChallenge'), 'success');
-}
-
-async function shareDaily5Result() {
-  const rec = loadDailyRecord(state.dailyDateKey);
-  if (!rec) return;
-  const icons = rec.results
-    .map((r) => (r.won ? STAGES[r.stageIndex].emoji : '❌'))
-    .join('');
-  const wonCount = rec.results.filter((r) => r.won).length;
-  const text = `🎧 SongPulse Daily 5 (${rec.dateKey})\n${icons}  ${wonCount}/5 · ${rec.totalScore.toLocaleString()} / 6,000 pts`;
-  await copyText(text);
-  showToast(t('copiedResult'), 'success');
-}
-
-// ============================================================================
-// Settings, Stage Toggles & Stats Modal
-// ============================================================================
 
 function renderStageToggles() {
   dom.stageTogglesRow.innerHTML = '';
@@ -2167,8 +3207,7 @@ function renderStageToggles() {
     btn.textContent = getStageLabel(idx);
     btn.addEventListener('click', () => {
       const next = [...settings.enabledStages];
-      const onCount = next.filter(Boolean).length;
-      if (next[idx] && onCount <= 1) return; // Always keep at least 1 stage active
+      if (next[idx] && next.filter(Boolean).length <= 1) return;
       next[idx] = !next[idx];
       settings.enabledStages = next;
       saveSettings(settings);
@@ -2191,10 +3230,19 @@ function renderStageToggles() {
 
 function renderStatsModal() {
   const stats = loadStats();
+  const rank = getRankBadge(stats.vsElo);
   const winRate = stats.played ? Math.round((stats.won / stats.played) * 100) : 0;
+  const instantRate = stats.won ? Math.round(((stats.stageWins[0] || 0) / stats.won) * 100) : 0;
+
+  dom.stRankIcon.textContent = rank.icon;
+  dom.stRankName.textContent = rank.label;
+  dom.stVsRecordText.textContent = `VS: ${stats.vsWins}W - ${stats.vsLosses}L${stats.vsDraws ? ` - ${stats.vsDraws}D` : ''}`;
+  dom.stVsElo.textContent = String(stats.vsElo);
+
   dom.stPlayed.textContent = String(stats.played);
   dom.stWinRate.textContent = `${winRate}%`;
   dom.stBestStreak.textContent = String(stats.bestStreak);
+  dom.stInstantRate.textContent = `${instantRate}%`;
   dom.stDailyStreak.textContent = String(stats.bestDailyStreak);
   dom.stBestSurvival.textContent = stats.bestSurvivalScore.toLocaleString();
 
@@ -2211,6 +3259,17 @@ function renderStatsModal() {
       <span>${count}</span>
     `;
     dom.stageDistBars.appendChild(row);
+  });
+
+  // Top Genre Mastery Chips
+  dom.genreMasteryBars.innerHTML = '';
+  const genreEntries = Object.entries(stats.genreWins || {}).sort((a, b) => b[1] - a[1]);
+  genreEntries.forEach(([g, count]) => {
+    const chip = document.createElement('span');
+    chip.className = 'genre-mastery-chip';
+    const label = t('genre' + g.charAt(0).toUpperCase() + g.slice(1));
+    chip.innerHTML = `<span>${escapeHtml(label)}</span><strong>${count}</strong>`;
+    dom.genreMasteryBars.appendChild(chip);
   });
 }
 
@@ -2230,19 +3289,13 @@ function closeModal(id) {
 }
 
 // ============================================================================
-// Event Listeners & Keyboard Fluidity
+// Event Binding & Fluid Keyboard Shortcuts
 // ============================================================================
 
 function bindEvents() {
-  // Brand reset
   dom.brandBtn.addEventListener('click', () => switchMode('unlimited'));
+  dom.modeTabs.forEach((tab) => tab.addEventListener('click', () => switchMode(tab.dataset.mode)));
 
-  // Mode tabs
-  dom.modeTabs.forEach((tab) => {
-    tab.addEventListener('click', () => switchMode(tab.dataset.mode));
-  });
-
-  // Language 1-click switch
   dom.langToggleBtn.addEventListener('click', () => {
     settings.lang = settings.lang === 'id' ? 'en' : 'id';
     saveSettings(settings);
@@ -2251,7 +3304,6 @@ function bindEvents() {
     if (state.track) updateHud();
   });
 
-  // Modals open/close
   dom.settingsBtn.addEventListener('click', () => openModal('settingsBackdrop'));
   dom.helpBtn.addEventListener('click', () => openModal('helpModal'));
   dom.statsBtn.addEventListener('click', () => {
@@ -2259,20 +3311,27 @@ function bindEvents() {
     openModal('statsModal');
   });
 
-  document.querySelectorAll('.close-modal').forEach((btn) => {
-    btn.addEventListener('click', () => closeModal(btn.dataset.close));
-  });
-
-  document.querySelectorAll('.modal-backdrop').forEach((backdrop) => {
+  document.querySelectorAll('.close-modal').forEach((btn) =>
+    btn.addEventListener('click', () => closeModal(btn.dataset.close))
+  );
+  document.querySelectorAll('.modal-backdrop').forEach((backdrop) =>
     backdrop.addEventListener('click', (e) => {
       if (e.target === backdrop) closeModal(backdrop.id);
-    });
+    })
+  );
+
+  // Quick Mixes
+  dom.quickMixRow.addEventListener('click', (e) => {
+    const chip = e.target.closest('.mix-chip');
+    if (chip) applyQuickMix(chip.dataset.mix);
   });
 
-  // Filter controls
+  // Unlimited Filters
   dom.diffPills.forEach((pill) => {
     pill.addEventListener('click', () => {
       audioEngine.playSfx('tick');
+      state.activeMix = null;
+      dom.quickMixRow.querySelectorAll('.mix-chip').forEach((c) => c.classList.remove('active'));
       state.filters.difficulty = pill.dataset.diff;
       state.customArtist = null;
       dom.customArtistBanner.classList.add('hidden');
@@ -2284,6 +3343,8 @@ function bindEvents() {
 
   const onFilterChange = () => {
     audioEngine.playSfx('tick');
+    state.activeMix = null;
+    dom.quickMixRow.querySelectorAll('.mix-chip').forEach((c) => c.classList.remove('active'));
     state.filters.region = dom.regionFilter.value;
     state.filters.genre = dom.genreFilter.value;
     state.filters.era = dom.eraFilter.value;
@@ -2293,7 +3354,6 @@ function bindEvents() {
     state.nextPreloadedTrack = null;
     startUnlimitedRound(false);
   };
-
   dom.regionFilter.addEventListener('change', onFilterChange);
   dom.genreFilter.addEventListener('change', onFilterChange);
   dom.eraFilter.addEventListener('change', onFilterChange);
@@ -2313,7 +3373,7 @@ function bindEvents() {
     startUnlimitedRound(false);
   });
 
-  // Custom Any Artist modal
+  // Custom Any Artist
   const openArtistModal = () => {
     dom.customArtistStatus.textContent = '';
     dom.customArtistInput.value = '';
@@ -2338,13 +3398,12 @@ function bindEvents() {
     dom.customArtistBanner.classList.add('hidden');
     startUnlimitedRound(false);
   });
-
   dom.exitChallengeBtn.addEventListener('click', () => {
     clearChallengeMode(true);
     startUnlimitedRound(false);
   });
 
-  // Play Disc & Waveform click
+  // Play & Playback Strip
   dom.playDiscBtn.addEventListener('click', playCurrentClue);
   dom.waveformTrack.addEventListener('click', () => {
     if (state.roundStatus === 'playing') playCurrentClue();
@@ -2355,7 +3414,6 @@ function bindEvents() {
       playCurrentClue();
     }
   });
-
   dom.cueModeToggleBtn.addEventListener('click', () => {
     settings.cueMode = settings.cueMode === 'smart' ? 'start' : 'smart';
     saveSettings(settings);
@@ -2370,7 +3428,6 @@ function bindEvents() {
     }
   });
 
-  // Volume sliders & mute
   let lastNonZeroVol = settings.volume || 0.82;
   const updateVol = (v) => {
     const val = Math.max(0, Math.min(1, Number(v)));
@@ -2381,11 +3438,9 @@ function bindEvents() {
   };
   dom.quickVolumeSlider.addEventListener('input', (e) => updateVol(e.target.value));
   dom.settingsVolumeSlider.addEventListener('input', (e) => updateVol(e.target.value));
-  dom.muteToggleBtn.addEventListener('click', () => {
-    updateVol(settings.volume > 0.01 ? 0 : lastNonZeroVol);
-  });
+  dom.muteToggleBtn.addEventListener('click', () => updateVol(settings.volume > 0.01 ? 0 : lastNonZeroVol));
 
-  // Search Input & Autocomplete
+  // Search Input
   dom.guessInput.addEventListener('input', handleSearchInput);
   dom.guessInput.addEventListener('focus', () => {
     if (dom.guessInput.value.trim().length >= 2 && state.suggestions.length) {
@@ -2400,7 +3455,6 @@ function bindEvents() {
     hideSuggestions();
     dom.guessInput.focus();
   });
-
   dom.guessInput.addEventListener('keydown', (e) => {
     const open = !dom.suggestionsList.classList.contains('hidden') && state.suggestions.length > 0;
     if (e.key === 'ArrowDown' && open) {
@@ -2422,7 +3476,6 @@ function bindEvents() {
       }
     }
   });
-
   document.addEventListener('click', (e) => {
     if (!e.target.closest('.search-wrap')) hideSuggestions();
   });
@@ -2430,17 +3483,57 @@ function bindEvents() {
   dom.skipBtn.addEventListener('click', handleSkip);
   dom.submitGuessBtn.addEventListener('click', handleSubmitGuess);
 
-  // Reveal Controls
+  // Live Online Reactions
+  dom.vsReactionBar.addEventListener('click', (e) => {
+    const btn = e.target.closest('.react-btn');
+    if (!btn) return;
+    const emoji = btn.dataset.react;
+    if (state.mode === 'online_vs') {
+      onlineRoom.sendReaction(emoji);
+    } else if (state.mode === 'ai_vs') {
+      const me = getPlayerProfile();
+      spawnFloatingReaction({ emoji, fromName: me.name, fromAvatar: me.avatar });
+    }
+  });
+
+  dom.hudLeaveVsBtn.addEventListener('click', () => {
+    audioEngine.stop();
+    aiRival.stop();
+    clearTimeout(state.aiTimerHandle);
+    if (state.mode === 'online_vs') onlineRoom.leave();
+    state.mode = 'versus';
+    renderVersusHub();
+    showView('versus');
+  });
+
+  // Reveal Actions
   dom.fullPreviewPlayBtn.addEventListener('click', () => toggleFullPreview(null));
   dom.fullPreviewScrub.addEventListener('click', (e) => {
     const rect = dom.fullPreviewScrub.getBoundingClientRect();
     const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    const total = state.loadedAudio?.duration || 30;
-    toggleFullPreview(frac * total);
+    toggleFullPreview(frac * (state.loadedAudio?.duration || 30));
   });
   dom.nextSongBtn.addEventListener('click', handleNextAction);
-  dom.challengeFriendBtn.addEventListener('click', shareChallengeLink);
-  dom.shareResultBtn.addEventListener('click', shareCurrentRoundResult);
+  dom.challengeFriendBtn.addEventListener('click', async () => {
+    if (!state.track) return;
+    const link = encodeChallengePayload({
+      id: state.track.id,
+      stageIndex: state.wonStageIndex,
+      score: state.roundScore,
+      won: state.roundStatus === 'won',
+      cueMode: settings.cueMode,
+    });
+    await copyText(link);
+    showToast(t('copiedChallenge'), 'success');
+  });
+  dom.shareResultBtn.addEventListener('click', async () => {
+    const grid = formatStageResultGrid(state.attempts, state.wonStageIndex);
+    const stageStr = state.roundStatus === 'won' ? getStageLabel(state.wonStageIndex) : 'X';
+    await copyText(
+      `🎧 SongPulse · ${getDiffLabel(state.track.difficulty || 'medium')}\n${grid}  ${stageStr} · +${state.roundScore.toLocaleString()} pts\n🔥 Streak: ${state.unlimitedStreak}`
+    );
+    showToast(t('copiedResult'), 'success');
+  });
   dom.downloadCardBtn.addEventListener('click', () => {
     downloadShareCard({
       modeLabel: state.mode.toUpperCase(),
@@ -2455,25 +3548,177 @@ function bindEvents() {
     showToast(t('savedCard'), 'success');
   });
 
-  // Daily 5 controls
+  // Online Versus Hub Events
+  dom.vsSubTabs.addEventListener('click', (e) => {
+    const btn = e.target.closest('.seg-btn');
+    if (!btn) return;
+    audioEngine.playSfx('tick');
+    state.vsSubTab = btn.dataset.vstab;
+    renderVersusHub();
+  });
+
+  dom.vsNicknameInput.addEventListener('input', () => {
+    profile.name = dom.vsNicknameInput.value.trim().slice(0, 18);
+    saveProfile(profile);
+  });
+
+  dom.vsFormatSeg.addEventListener('click', (e) => {
+    const btn = e.target.closest('.seg-btn');
+    if (!btn) return;
+    state.vsSelectedFormat = btn.dataset.format;
+    syncSegGroup(dom.vsFormatSeg, 'format', state.vsSelectedFormat);
+  });
+
+  dom.createOnlineRoomBtn.addEventListener('click', async () => {
+    audioEngine.playSfx('tick');
+    dom.createOnlineRoomBtn.disabled = true;
+    dom.onlineConnectStatus.classList.remove('error');
+    dom.onlineConnectStatus.textContent = t('vsCreating');
+    try {
+      const p = getPlayerProfile();
+      const stats = loadStats();
+      await onlineRoom.createRoom({
+        profile: p,
+        elo: stats.vsElo,
+        config: {
+          format: state.vsSelectedFormat,
+          ruleset: 'race',
+          rounds: 5,
+          roundSeconds: 30,
+          region: 'all',
+          difficulty: 'all',
+          easySearch: settings.easySearch,
+        },
+      });
+      dom.onlineConnectStatus.textContent = '';
+    } catch (err) {
+      dom.onlineConnectStatus.classList.add('error');
+      dom.onlineConnectStatus.textContent = err?.message || t('vsJoinErr');
+    } finally {
+      dom.createOnlineRoomBtn.disabled = false;
+    }
+  });
+
+  dom.joinOnlineForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const clean = sanitizeRoomCode(dom.joinCodeInput.value);
+    if (clean.length < 4) {
+      dom.onlineConnectStatus.classList.add('error');
+      dom.onlineConnectStatus.textContent = t('vsJoinErr');
+      return;
+    }
+    audioEngine.playSfx('tick');
+    dom.joinOnlineRoomBtn.disabled = true;
+    dom.onlineConnectStatus.classList.remove('error');
+    dom.onlineConnectStatus.textContent = t('vsJoining');
+    try {
+      const p = getPlayerProfile();
+      const stats = loadStats();
+      await onlineRoom.joinRoom({ code: clean, profile: p, elo: stats.vsElo });
+      dom.onlineConnectStatus.textContent = '';
+    } catch (err) {
+      dom.onlineConnectStatus.classList.add('error');
+      dom.onlineConnectStatus.textContent = err?.message || t('vsJoinErr');
+    } finally {
+      dom.joinOnlineRoomBtn.disabled = false;
+    }
+  });
+
+  // Online Lobby Controls
+  dom.copyRoomLinkBtn.addEventListener('click', async () => {
+    if (!onlineRoom.roomCode) return;
+    await copyText(buildRoomInviteLink(onlineRoom.roomCode));
+    showToast(t('vsCopiedInvite'), 'success');
+  });
+  dom.copyRoomCodeBtn.addEventListener('click', async () => {
+    if (!onlineRoom.roomCode) return;
+    await copyText(onlineRoom.roomCode);
+    showToast(t('vsCopiedCode'), 'success');
+  });
+  dom.leaveOnlineRoomBtn.addEventListener('click', () => {
+    onlineRoom.leave();
+    renderVersusHub();
+  });
+
+  dom.lobbyRulesetGrid.addEventListener('click', (e) => {
+    const card = e.target.closest('.ruleset-card');
+    if (!card || !onlineRoom.isHost) return;
+    audioEngine.playSfx('tick');
+    onlineRoom.updateConfig({ ruleset: card.dataset.ruleset });
+  });
+
+  const syncHostConfig = () => {
+    if (!onlineRoom.isHost) return;
+    onlineRoom.updateConfig({
+      rounds: Number(dom.vsRoundsSelect.value || 5),
+      roundSeconds: Number(dom.vsTimerSelect.value || 30),
+      region: dom.vsRegionSelect.value,
+      difficulty: dom.vsDiffSelect.value,
+    });
+  };
+  dom.vsRoundsSelect.addEventListener('change', syncHostConfig);
+  dom.vsTimerSelect.addEventListener('change', syncHostConfig);
+  dom.vsRegionSelect.addEventListener('change', syncHostConfig);
+  dom.vsDiffSelect.addEventListener('change', syncHostConfig);
+
+  dom.startOnlineMatchBtn.addEventListener('click', () => {
+    if (!onlineRoom.isHost || !onlineRoom.state) return;
+    audioEngine.playSfx('tick');
+    const cfg = onlineRoom.state.config;
+    const tracks = pickRandomTrackList(cfg.rounds, { region: cfg.region, difficulty: cfg.difficulty });
+    onlineRoom.startMatch(tracks);
+  });
+
+  dom.guestReadyBtn.addEventListener('click', () => {
+    audioEngine.playSfx('tick');
+    onlineRoom.toggleReady();
+  });
+
+  dom.vsRematchBtn.addEventListener('click', () => {
+    if (onlineRoom.isActive() && onlineRoom.isHost) {
+      onlineRoom.rematchToLobby();
+    } else if (dom.vsRematchBtn.dataset.rematchType === 'ai') {
+      startAiDuel();
+    }
+  });
+  dom.vsBackHubBtn.addEventListener('click', () => {
+    if (onlineRoom.isActive()) onlineRoom.leave();
+    renderVersusHub();
+  });
+
+  // AI Rival Setup
+  dom.aiRivalGrid.addEventListener('click', (e) => {
+    const card = e.target.closest('.ai-rival-card');
+    if (!card) return;
+    audioEngine.playSfx('tick');
+    state.aiSelectedKey = card.dataset.ai;
+    dom.aiRivalGrid.querySelectorAll('.ai-rival-card').forEach((c) => c.classList.toggle('active', c === card));
+  });
+  dom.startAiDuelBtn.addEventListener('click', startAiDuel);
+
+  // Daily 5, Survival & Local Party
   dom.startDailyBtn.addEventListener('click', () => {
     audioEngine.playSfx('tick');
     launchDailySet(getUtcDateKey(), false);
   });
   dom.dailyQuickArchiveBtn.addEventListener('click', () => switchMode('archive'));
   dom.dailyToArchiveBtn.addEventListener('click', () => switchMode('archive'));
-  dom.dailyShareResultBtn.addEventListener('click', shareDaily5Result);
+  dom.dailyShareResultBtn.addEventListener('click', async () => {
+    const rec = loadDailyRecord(state.dailyDateKey);
+    if (!rec) return;
+    const icons = rec.results.map((r) => (r.won ? STAGES[r.stageIndex].emoji : '❌')).join('');
+    await copyText(
+      `🎧 SongPulse Daily 5 (${rec.dateKey})\n${icons}  ${rec.results.filter((r) => r.won).length}/5 · ${rec.totalScore.toLocaleString()} / 6,000 pts`
+    );
+    showToast(t('copiedResult'), 'success');
+  });
   dom.dailyDownloadCardBtn.addEventListener('click', () => {
     const rec = loadDailyRecord(state.dailyDateKey);
     if (!rec) return;
     downloadShareCard({
       modeLabel: 'DAILY 5',
       won: true,
-      dailySummary: {
-        dateKey: rec.dateKey,
-        totalScore: rec.totalScore,
-        results: rec.results,
-      },
+      dailySummary: { dateKey: rec.dateKey, totalScore: rec.totalScore, results: rec.results },
     });
     showToast(t('savedCard'), 'success');
   });
@@ -2481,11 +3726,10 @@ function bindEvents() {
     const rec = loadDailyRecord(state.dailyDateKey);
     if (!rec) return;
     const nick = dom.dailyNickInput.value.trim() || 'Listener';
-    const wonCount = rec.results.filter((r) => r.won).length;
     saveLeaderboardEntry({
       name: nick,
       score: rec.totalScore,
-      wonCount,
+      wonCount: rec.results.filter((r) => r.won).length,
       dateKey: rec.dateKey,
     });
     rec.savedToBoard = true;
@@ -2495,19 +3739,12 @@ function bindEvents() {
     showToast(t('dailyNickSaved'), 'success');
   });
 
-  // Survival
   dom.startSurvivalBtn.addEventListener('click', startSurvivalRun);
 
-  // Party Mode
   dom.addPartyPlayerBtn.addEventListener('click', () => {
     if (state.partyPlayers.length >= 8) return;
     const idx = state.partyPlayers.length;
-    state.partyPlayers.push({
-      name: `Player ${idx + 1}`,
-      color: PARTY_COLORS[idx % PARTY_COLORS.length],
-      score: 0,
-      wins: 0,
-    });
+    state.partyPlayers.push({ name: `Player ${idx + 1}`, color: PARTY_COLORS[idx % PARTY_COLORS.length], score: 0, wins: 0 });
     renderPartySetup();
   });
   dom.partyRoundsSeg.addEventListener('click', (e) => {
@@ -2577,17 +3814,17 @@ function bindEvents() {
     saveSettings(settings);
   });
 
-  // Stats Reset
   dom.resetStatsBtn.addEventListener('click', () => {
     if (window.confirm(t('statResetConfirm'))) {
       resetAllStats();
       updateDailyNavDot();
+      updateRankPill();
       renderStatsModal();
       showToast('✓', 'success');
     }
   });
 
-  // Global Keyboard Shortcuts (Space = Play/Replay, R = Instant Replay, Enter = Next on reveal, Esc = Close modal)
+  // Global Keyboard Flow: Space = Play, R = Replay, S = Skip, Any Letter = Auto-Focus Search!
   document.addEventListener('keydown', (e) => {
     const tag = document.activeElement?.tagName;
     const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
@@ -2603,37 +3840,45 @@ function bindEvents() {
     const anyModalOpen = Array.from(document.querySelectorAll('.modal-backdrop')).some(
       (m) => !m.classList.contains('hidden')
     );
-    if (anyModalOpen || isTyping) return;
+    if (anyModalOpen || isTyping || e.ctrlKey || e.metaKey || e.altKey) return;
 
     if (!dom.playView.classList.contains('hidden')) {
       if (e.code === 'Space') {
         e.preventDefault();
         if (state.roundStatus === 'playing') playCurrentClue();
         else if (state.roundStatus === 'won' || state.roundStatus === 'lost') toggleFullPreview(null);
-      } else if (e.key === 'r' || e.key === 'R') {
-        if (state.roundStatus === 'playing') {
-          e.preventDefault();
-          audioEngine.stop();
-          playCurrentClue();
-        }
-      } else if (e.key === 'Enter' && (state.roundStatus === 'won' || state.roundStatus === 'lost')) {
+      } else if ((e.key === 'r' || e.key === 'R') && state.roundStatus === 'playing') {
         e.preventDefault();
-        handleNextAction();
+        audioEngine.stop();
+        playCurrentClue();
+      } else if ((e.key === 's' || e.key === 'S') && state.roundStatus === 'playing') {
+        e.preventDefault();
+        handleSkip();
+      } else if (e.key === 'Enter' && (state.roundStatus === 'won' || state.roundStatus === 'lost')) {
+        if (!dom.nextSongBtn.disabled) {
+          e.preventDefault();
+          handleNextAction();
+        }
+      } else if (
+        state.roundStatus === 'playing' &&
+        e.key.length === 1 &&
+        /[a-zA-Z0-9]/.test(e.key) &&
+        !dom.guessArea.classList.contains('hidden')
+      ) {
+        // Ultra-fluid zero-click typing directly into search!
+        dom.guessInput.focus();
       }
     }
   });
 
-  window.addEventListener('hashchange', () => {
-    checkIncomingChallengeHash();
-  });
+  window.addEventListener('hashchange', () => checkIncomingHash());
 }
 
 // ============================================================================
-// Bootstrap Application
+// Bootstrap
 // ============================================================================
 
 async function init() {
-  // Populate Featured Artists dropdown
   FEATURED_ARTISTS.forEach((name) => {
     const opt = document.createElement('option');
     opt.value = name;
@@ -2642,23 +3887,21 @@ async function init() {
   });
 
   initTimelineDOM();
+  renderProfilePicker();
   applySettingsToDom();
   updateDailyNavDot();
+  setupOnlineRoomCallbacks();
   bindEvents();
   startVisualLoop();
 
-  // Live UTC countdown ticker for Daily 5
   setInterval(() => {
     if (!dom.dailyIntroView.classList.contains('hidden')) {
       dom.dailyCountdown.textContent = getDailyCountdown();
     }
   }, 1000);
 
-  // Check if user opened a Friend Challenge URL (#c=...)
-  const hadChallenge = await checkIncomingChallengeHash();
-  if (!hadChallenge) {
-    startUnlimitedRound(false);
-  }
+  const handledHash = await checkIncomingHash();
+  if (!handledHash) startUnlimitedRound(false);
 }
 
 init();
