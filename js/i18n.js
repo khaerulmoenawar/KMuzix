@@ -17,6 +17,7 @@ export const TRANSLATIONS = {
     mixIndoIndie: 'Indo Indie & Acoustic',
     mixIconic01: '0.1s Iconic Intros',
     mixKpop: 'K-Pop Anthems',
+    mixJpop: 'J-Pop & Anime',
     mixClassicRock: 'Classic Rock & 80s',
     mixViral2020s: '2020s Chart Hits',
 
@@ -33,6 +34,7 @@ export const TRANSLATIONS = {
     regGlobal: 'Global',
     regIndonesia: 'Indonesia',
     regKpop: 'K-Pop',
+    regJpop: 'J-Pop & Anime',
 
     // Genres
     genreAny: 'Any genre',
@@ -55,22 +57,28 @@ export const TRANSLATIONS = {
 
     // Artist filter
     artistAny: 'Any artist',
-    artistCustomBtn: 'Any Artist...',
-    artistCustomTitle: 'Play Any Artist in the World',
-    artistCustomDesc: 'Search any musician, band, or singer — SongPulse builds a live playable quiz from Apple Music.',
-    artistCustomPlaceholder: 'Type artist name (e.g. Oasis, Raisa, YOASOBI, Linkin Park)...',
-    artistCustomLoading: 'Building live artist pool...',
+    artistCustomBtn: 'Any Artist / Topic...',
+    artistCustomTitle: 'Play Any Artist or Topic in the World',
+    artistCustomDesc: 'Search any musician, band, anime OST, or genre — SongPulse builds a live 100+ track quiz from Apple Music.',
+    artistCustomPlaceholder: 'Type artist or topic (e.g. Oasis, Raisa, Studio Ghibli, YOASOBI)...',
+    artistCustomLoading: 'Building live studio pool...',
     artistCustomFound: '{count} studio tracks ready!',
-    artistCustomEmpty: 'No playable studio tracks found for that artist. Try another spelling.',
-    artistCustomActive: 'Live artist pool: {name}',
-    artistClearCustom: 'Exit artist',
+    artistCustomEmpty: 'No playable studio tracks found for that query. Try another spelling.',
+    artistCustomActive: 'Live pool: {name}',
+    artistClearCustom: 'Exit pool',
 
-    // Filter bar
-    songsInPool: '{count} songs',
+    // Filter bar & Infinite Live Catalog
+    songsInPool: '∞ {count}+ songs',
+    songsInPoolExact: '{count} songs',
+    infinitePoolTitle: 'Infinite Apple Music Catalog',
+    infinitePoolDesc: '{total}+ verified studio tracks cached · auto-grows to tens of thousands as you play.',
+    expandPoolBtn: '+ Load More Songs',
+    expandPoolLoading: 'Streaming fresh hits...',
+    expandPoolAdded: '+{count} new studio songs added!',
     clearFilters: 'Clear',
     newSong: 'Reroll',
-    noSongsTitle: 'No songs match these filters',
-    noSongsDesc: 'Widen your era or genre filter, or try searching a live artist.',
+    noSongsTitle: 'No songs match these filters yet',
+    noSongsDesc: 'Click Load More Songs to stream matching tracks live from Apple Music, or widen your filters.',
     tryAllRegions: 'Show all songs',
 
     // Stage descriptors
@@ -333,6 +341,7 @@ export const TRANSLATIONS = {
     mixIndoIndie: 'Indie & Galau Indo',
     mixIconic01: 'Intro Ikonik 0,1d',
     mixKpop: 'Hits K-Pop',
+    mixJpop: 'J-Pop & Anime',
     mixClassicRock: 'Rock Klasik & 80an',
     mixViral2020s: 'Hits 2020-an',
 
@@ -349,6 +358,7 @@ export const TRANSLATIONS = {
     regGlobal: 'Global',
     regIndonesia: 'Indonesia',
     regKpop: 'K-Pop',
+    regJpop: 'J-Pop & Anime',
 
     // Genres
     genreAny: 'Semua genre',
@@ -371,22 +381,28 @@ export const TRANSLATIONS = {
 
     // Artist filter
     artistAny: 'Semua artis',
-    artistCustomBtn: 'Artis Bebas...',
-    artistCustomTitle: 'Mainkan Artis Apa Saja di Dunia',
-    artistCustomDesc: 'Ketik nama musisi atau band favoritmu — SongPulse otomatis bikin kuis live dari katalog Apple Music.',
-    artistCustomPlaceholder: 'Ketik nama artis (mis. Raisa, Oasis, YOASOBI, Feast, Coldplay)...',
-    artistCustomLoading: 'Menyiapkan koleksi lagu artis...',
+    artistCustomBtn: 'Artis / Topik Bebas...',
+    artistCustomTitle: 'Mainkan Artis atau Topik Apa Saja',
+    artistCustomDesc: 'Ketik musisi, band, OST anime, atau genre — SongPulse otomatis bikin kuis live hingga 100+ lagu dari Apple Music.',
+    artistCustomPlaceholder: 'Ketik artis / topik (mis. Raisa, Studio Ghibli, YOASOBI, Coldplay)...',
+    artistCustomLoading: 'Menyiapkan koleksi lagu studio...',
     artistCustomFound: '{count} lagu studio siap dimainkan!',
-    artistCustomEmpty: 'Lagu studio tidak ditemukan untuk artis tersebut. Coba ejaan lain.',
-    artistCustomActive: 'Mode Artis Live: {name}',
-    artistClearCustom: 'Keluar artis',
+    artistCustomEmpty: 'Lagu studio tidak ditemukan untuk kata kunci itu. Coba ejaan lain.',
+    artistCustomActive: 'Koleksi Live: {name}',
+    artistClearCustom: 'Keluar koleksi',
 
-    // Filter bar
-    songsInPool: '{count} lagu',
+    // Filter bar & Infinite Live Catalog
+    songsInPool: '∞ {count}+ lagu',
+    songsInPoolExact: '{count} lagu',
+    infinitePoolTitle: 'Katalog Infinite Apple Music',
+    infinitePoolDesc: '{total}+ lagu studio aktif · otomatis terus bertambah hingga puluhan ribu saat kamu main.',
+    expandPoolBtn: '+ Muat Lagu Baru',
+    expandPoolLoading: 'Memuat lagu baru...',
+    expandPoolAdded: '+{count} lagu studio baru ditambahkan!',
     clearFilters: 'Reset',
     newSong: 'Acak Baru',
-    noSongsTitle: 'Tidak ada lagu yang cocok dengan filter ini',
-    noSongsDesc: 'Longgarkan pilihan era/genre, atau pakai fitur Artis Bebas untuk mencari musisi apa saja.',
+    noSongsTitle: 'Belum ada lagu yang cocok dengan filter ini',
+    noSongsDesc: 'Klik Muat Lagu Baru untuk menarik lagu yang cocok langsung dari Apple Music, atau longgarkan filter.',
     tryAllRegions: 'Tampilkan semua lagu',
 
     // Stage descriptors

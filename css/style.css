@@ -2322,6 +2322,40 @@ html[data-theme="light"] .btn:disabled {
   gap: 7px;
 }
 
+.infinite-booster-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--accent-dim);
+  border: 1px solid rgba(var(--accent-rgb), 0.3);
+}
+
+.infinite-booster-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.infinite-booster-text strong {
+  font-size: 0.84rem;
+  color: var(--accent);
+}
+
+.infinite-booster-text span {
+  font-size: 0.74rem;
+  color: var(--text-2);
+  line-height: 1.35;
+}
+
+.infinite-booster-bar .btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .mix-chip {
   padding: 7px 13px;
   border-radius: var(--radius-pill);

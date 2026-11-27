@@ -296,6 +296,7 @@
                   <option value="indonesia" data-i18n="regIndonesia">Indonesia</option>
                   <option value="global" data-i18n="regGlobal">Global</option>
                   <option value="kpop" data-i18n="regKpop">K-Pop</option>
+                  <option value="jpop" data-i18n="regJpop">J-Pop &amp; Anime</option>
                 </select>
                 <select id="vsDiffSelect" class="studio-select" aria-label="Difficulty">
                   <option value="all" data-i18n="diffAny">Semua level</option>
@@ -361,6 +362,7 @@
                 <option value="indonesia" data-i18n="regIndonesia">Indonesia</option>
                 <option value="global" data-i18n="regGlobal">Global</option>
                 <option value="kpop" data-i18n="regKpop">K-Pop</option>
+                <option value="jpop" data-i18n="regJpop">J-Pop &amp; Anime</option>
               </select>
               <select id="aiRoundsSelect" class="studio-select" aria-label="AI Rounds">
                 <option value="5" selected>5 Ronde</option>
@@ -398,6 +400,7 @@
                     <option value="indonesia" data-i18n="regIndonesia">Indonesia</option>
                     <option value="global" data-i18n="regGlobal">Global</option>
                     <option value="kpop" data-i18n="regKpop">K-Pop</option>
+                    <option value="jpop" data-i18n="regJpop">J-Pop &amp; Anime</option>
                   </select>
                 </div>
               </div>
@@ -719,12 +722,20 @@
       <div class="modal-header">
         <div>
           <h2 id="filterModalHeading">Filter &amp; Quick Mix</h2>
-          <span id="filterModalCount" class="modal-sub-count mono">494 lagu</span>
+          <span id="filterModalCount" class="modal-sub-count mono">∞ 494+ lagu</span>
         </div>
         <button class="icon-btn close-modal" data-close="filterModal" type="button" aria-label="Close">&times;</button>
       </div>
 
       <div class="modal-body">
+        <div class="infinite-booster-bar">
+          <div class="infinite-booster-text">
+            <strong data-i18n="infinitePoolTitle">Katalog Infinite Apple Music</strong>
+            <span id="infinitePoolDesc">494+ lagu studio aktif · otomatis terus bertambah hingga puluhan ribu saat kamu main.</span>
+          </div>
+          <button id="expandPoolBtn" class="btn btn-secondary btn-sm" type="button" data-i18n="expandPoolBtn">+ Muat Lagu Baru</button>
+        </div>
+
         <div class="filter-sheet-group">
           <h3 class="section-mini-title">Quick Mixes</h3>
           <div id="quickMixRow" class="quick-mix-grid" role="group" aria-label="Curated quick mixes">
@@ -732,6 +743,7 @@
             <button type="button" class="mix-chip" data-mix="indoIndie" data-i18n="mixIndoIndie">Indie &amp; Galau Indo</button>
             <button type="button" class="mix-chip" data-mix="iconic01" data-i18n="mixIconic01">Intro Ikonik 0,1d</button>
             <button type="button" class="mix-chip" data-mix="kpop" data-i18n="mixKpop">Hits K-Pop</button>
+            <button type="button" class="mix-chip" data-mix="jpop" data-i18n="mixJpop">J-Pop &amp; Anime</button>
             <button type="button" class="mix-chip" data-mix="classicRock" data-i18n="mixClassicRock">Rock Klasik &amp; 80an</button>
             <button type="button" class="mix-chip" data-mix="viral2020s" data-i18n="mixViral2020s">Hits 2020-an</button>
           </div>
@@ -757,6 +769,7 @@
               <option value="indonesia" data-i18n="regIndonesia">Indonesia</option>
               <option value="global" data-i18n="regGlobal">Global</option>
               <option value="kpop" data-i18n="regKpop">K-Pop</option>
+              <option value="jpop" data-i18n="regJpop">J-Pop &amp; Anime</option>
             </select>
 
             <select id="genreFilter" class="studio-select" aria-label="Genre">

@@ -106,10 +106,10 @@ export async function buildCustomArtistPool(artistQuery, country = 'ID') {
   const q = String(artistQuery || '').trim();
   if (q.length < 2) return { artistName: '', tracks: [] };
 
-  // Query both ID and US storefronts in parallel for great global + Indonesian coverage
+  // Query both local storefront and US storefront in parallel (up to 200 raw studio candidates!)
   const urls = [
-    `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=song&country=${country}&limit=45`,
-    `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=song&country=US&limit=45`,
+    `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=song&country=${country}&limit=100`,
+    `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=song&country=US&limit=100`,
   ];
 
   const responses = await Promise.all(
@@ -119,7 +119,7 @@ export async function buildCustomArtistPool(artistQuery, country = 'ID') {
   const raw = [...(responses[0].results || []), ...(responses[1].results || [])];
   const nq = normalizeText(q);
 
-  // Determine the best matching canonical artist name
+  // Determine whether this is a direct artist query or a broader topic/soundtrack/genre query
   const artistCounts = new Map();
   for (const item of raw) {
     if (item.kind !== 'song' || !item.previewUrl) continue;
@@ -137,31 +137,33 @@ export async function buildCustomArtistPool(artistQuery, country = 'ID') {
       canonicalArtist = name;
     }
   }
+  const isStrictArtist = maxCount >= 3;
   const nCanon = normalizeText(canonicalArtist);
 
-  const seenTitles = new Set();
+  const seenSigs = new Set();
   const pool = [];
   for (const item of raw) {
     if (item.kind !== 'song' || !item.previewUrl) continue;
-    if (BAD_PATTERNS.test(`${item.trackName} ${item.collectionName || ''}`)) continue;
+    if (BAD_PATTERNS.test(`${item.trackName} ${item.collectionName || ''} ${item.artistName || ''}`)) continue;
     if (/\blive\b|\bremix\b/i.test(item.trackName)) continue;
 
-    const na = normalizeText(item.artistName);
-    if (!na.includes(nCanon) && !nCanon.includes(na) && !na.includes(nq)) continue;
+    if (isStrictArtist) {
+      const na = normalizeText(item.artistName);
+      if (!na.includes(nCanon) && !nCanon.includes(na) && !na.includes(nq)) continue;
+    }
 
     const cleaned = cleanTitle(item.trackName);
-    const nt = normalizeText(cleaned);
-    if (!nt || seenTitles.has(nt)) continue;
-    seenTitles.add(nt);
+    const sig = `${normalizeText(cleaned)}::${normalizeText(item.artistName)}`;
+    if (!cleaned || seenSigs.has(sig)) continue;
+    seenSigs.add(sig);
 
-    // Assign graduated difficulties based on Apple Music popularity order
     const idx = pool.length;
     const diff =
-      idx < 4 ? 'easy' : idx < 10 ? 'medium' : idx < 16 ? 'hard' : idx < 22 ? 'expert' : 'impossible';
+      idx < 6 ? 'easy' : idx < 18 ? 'medium' : idx < 38 ? 'hard' : idx < 65 ? 'expert' : 'impossible';
 
     pool.push(mapItunesItem(item, diff));
-    if (pool.length >= 30) break;
+    if (pool.length >= 120) break;
   }
 
-  return { artistName: canonicalArtist, tracks: pool };
+  return { artistName: isStrictArtist ? canonicalArtist : q, tracks: pool };
 }

@@ -47,6 +47,7 @@ import {
   sanitizeRoomCode,
 } from './multiplayer.js';
 import { AI_RIVALS, aiRival } from './aiRival.js';
+import { infinitePool } from './infinitePool.js';
 import {
   detectPerformanceTier,
   SlidingPill,
@@ -74,6 +75,7 @@ const QUICK_MIXES = {
   indoIndie: { region: 'indonesia', era: 'all', genre: 'alternative', difficulty: 'all' },
   iconic01: { region: 'all', era: 'all', genre: 'all', difficulty: 'easy' },
   kpop: { region: 'kpop', era: 'all', genre: 'kpop', difficulty: 'all' },
+  jpop: { region: 'jpop', era: 'all', genre: 'all', difficulty: 'all' },
   classicRock: { region: 'global', era: 'all', genre: 'rock', difficulty: 'all' },
   viral2020s: { region: 'all', era: '2020s', genre: 'all', difficulty: 'all' },
 };
@@ -218,6 +220,8 @@ const dom = {
   activeFilterSummary: $('activeFilterSummary'),
   filterModal: $('filterModal'),
   filterModalCount: $('filterModalCount'),
+  infinitePoolDesc: $('infinitePoolDesc'),
+  expandPoolBtn: $('expandPoolBtn'),
   modalResetFiltersBtn: $('modalResetFiltersBtn'),
   applyFilterModalBtn: $('applyFilterModalBtn'),
   quickMixRow: $('quickMixRow'),
@@ -1104,33 +1108,37 @@ function updateLiveVersusClocks() {
 // Catalog Filtering, Quick Mixes & Pool Picking
 // ============================================================================
 
+let unlimitedRoundsPlayed = 0;
+
 function getFilteredPool(customOverrides = null) {
   if (!customOverrides && state.customArtist) return state.customArtist.tracks;
   const f = customOverrides || state.filters;
-  return CATALOG.filter((s) => {
-    if (f.difficulty && f.difficulty !== 'all' && s.difficulty !== f.difficulty) return false;
-    if (f.region && f.region !== 'all' && s.region !== f.region) return false;
-    if (f.genre && f.genre !== 'all' && s.genre !== f.genre) return false;
-    if (f.era && f.era !== 'all' && s.era !== f.era) return false;
-    if (f.artist && f.artist !== 'all') {
-      if (s.featuredArtist !== f.artist && !s.artist.toLowerCase().includes(f.artist.toLowerCase())) return false;
-    }
-    return true;
-  });
+  return infinitePool.getFiltered(f);
 }
 
 function pickRandomTrackList(count, filterObj = {}) {
   let pool = getFilteredPool(filterObj);
-  if (pool.length < count) pool = CATALOG;
+  if (pool.length < count) pool = infinitePool.getAllTracks();
   const shuffled = [...pool].sort(() => Math.random() - 0.5);
   return shuffled.slice(0, count);
 }
 
 function updatePoolCountUI() {
   const pool = getFilteredPool();
-  const countStr = t('songsInPool', { count: pool.length });
+  const totalAll = infinitePool.getCount();
+  const countStr = state.customArtist
+    ? t('songsInPoolExact', { count: pool.length.toLocaleString() })
+    : t('songsInPool', { count: pool.length.toLocaleString() });
+
   dom.poolCountBadge.textContent = countStr;
   if (dom.filterModalCount) dom.filterModalCount.textContent = countStr;
+  if (dom.infinitePoolDesc) {
+    dom.infinitePoolDesc.textContent = t('infinitePoolDesc', { total: totalAll.toLocaleString() });
+  }
+  if (dom.expandPoolBtn) {
+    dom.expandPoolBtn.disabled = infinitePool.isFetching;
+    dom.expandPoolBtn.textContent = infinitePool.isFetching ? t('expandPoolLoading') : t('expandPoolBtn');
+  }
 
   const hasAny =
     state.filters.difficulty !== 'all' ||
@@ -1191,12 +1199,26 @@ function applyQuickMix(mixKey) {
   dom.quickMixRow.querySelectorAll('.mix-chip').forEach((c) => c.classList.toggle('active', c.dataset.mix === mixKey));
 
   state.nextPreloadedTrack = null;
+  infinitePool.ensureForFilters(state.filters, 40).then((added) => {
+    if (added > 0 && state.mode === 'unlimited' && !dom.emptyPoolCard.classList.contains('hidden')) {
+      startUnlimitedRound(false);
+    }
+  });
   startUnlimitedRound(false);
 }
 
 function pickNextUnlimitedTrack() {
   const pool = getFilteredPool();
-  if (!pool.length) return null;
+  if (!pool.length) {
+    if (!state.customArtist) {
+      infinitePool.ensureForFilters(state.filters, 25).then((added) => {
+        if (added > 0 && state.mode === 'unlimited' && !dom.emptyPoolCard.classList.contains('hidden')) {
+          startUnlimitedRound(false);
+        }
+      });
+    }
+    return null;
+  }
   let candidates = pool.filter((s) => !state.recentIds.includes(s.id));
   if (!candidates.length) {
     state.recentIds = state.track ? [state.track.id] : [];
@@ -1205,19 +1227,29 @@ function pickNextUnlimitedTrack() {
   }
   const choice = candidates[Math.floor(Math.random() * candidates.length)];
   state.recentIds.push(choice.id);
-  if (state.recentIds.length > Math.min(80, Math.floor(pool.length * 0.75))) state.recentIds.shift();
+  if (state.recentIds.length > Math.min(250, Math.floor(pool.length * 0.75))) state.recentIds.shift();
+
+  // Seamless Infinite Auto-Expansion: keep growing the pool silently as you play!
+  unlimitedRoundsPlayed += 1;
+  if (!state.customArtist && (candidates.length < 25 || unlimitedRoundsPlayed % 3 === 0)) {
+    infinitePool.expandBatches(2, state.filters);
+  }
   return choice;
 }
 
 function pickSurvivalTrack() {
+  const all = infinitePool.getAllTracks();
   const cleared = state.survivalHistory.filter((h) => h.won).length;
   const targetDiff =
     cleared < 2 ? 'easy' : cleared < 5 ? 'medium' : cleared < 8 ? 'hard' : cleared < 11 ? 'expert' : 'impossible';
-  let pool = CATALOG.filter((s) => s.difficulty === targetDiff && !state.survivalUsedIds.has(s.id));
-  if (!pool.length) pool = CATALOG.filter((s) => !state.survivalUsedIds.has(s.id));
+  let pool = all.filter((s) => s.difficulty === targetDiff && !state.survivalUsedIds.has(s.id));
+  if (!pool.length) pool = all.filter((s) => !state.survivalUsedIds.has(s.id));
   if (!pool.length) {
     state.survivalUsedIds.clear();
-    pool = CATALOG;
+    pool = all;
+  }
+  if (pool.length < 30 || cleared % 4 === 3) {
+    infinitePool.expandBatches(2, {});
   }
   const choice = pool[Math.floor(Math.random() * pool.length)];
   state.survivalUsedIds.add(choice.id);
@@ -1225,14 +1257,18 @@ function pickSurvivalTrack() {
 }
 
 function pickPartyTrack() {
-  let pool = CATALOG.filter((s) => {
+  const all = infinitePool.getAllTracks();
+  let pool = all.filter((s) => {
     if (state.partyRegion !== 'all' && s.region !== state.partyRegion) return false;
     if (s.difficulty === 'impossible') return false;
     return !state.partyUsedIds.has(s.id);
   });
   if (!pool.length) {
     state.partyUsedIds.clear();
-    pool = CATALOG.filter((s) => state.partyRegion === 'all' || s.region === state.partyRegion);
+    pool = all.filter((s) => state.partyRegion === 'all' || s.region === state.partyRegion);
+  }
+  if (pool.length < 25) {
+    infinitePool.ensureForFilters({ region: state.partyRegion }, 40);
   }
   const choice = pool[Math.floor(Math.random() * pool.length)];
   state.partyUsedIds.add(choice.id);
@@ -2321,11 +2357,17 @@ function renderOnlineFinishedPodium(rs) {
 // AI RIVAL 1v1 REAL-TIME SPARRING DUEL (Same Versus Arena HUD & ELO!)
 // ============================================================================
 
-function startAiDuel() {
+async function startAiDuel() {
   audioEngine.stop();
   audioEngine.playSfx('tick');
   const rounds = Number(dom.aiRoundsSelect.value || 5);
   const region = dom.aiRegionSelect.value || 'all';
+  dom.startAiDuelBtn.disabled = true;
+  try {
+    await infinitePool.ensureForFilters({ region }, rounds * 2);
+  } finally {
+    dom.startAiDuelBtn.disabled = false;
+  }
   state.aiTracks = pickRandomTrackList(rounds, { region });
   state.aiRoundIdx = 0;
   state.aiMeScore = 0;
@@ -3186,7 +3228,8 @@ function renderPartyPodium() {
 function searchLocalCatalog(query) {
   const nq = normalizeText(query);
   if (!nq) return [];
-  const source = state.customArtist ? [...state.customArtist.tracks, ...CATALOG] : CATALOG;
+  const base = infinitePool.getAllTracks();
+  const source = state.customArtist ? [...state.customArtist.tracks, ...base] : base;
   const scored = [];
   const seen = new Set();
   for (const s of source) {
@@ -3335,7 +3378,7 @@ async function checkIncomingHash() {
 
   const payload = decodeChallengeHash(window.location.hash);
   if (!payload) return false;
-  let track = CATALOG.find((s) => String(s.id) === String(payload.id));
+  let track = infinitePool.getAllTracks().find((s) => String(s.id) === String(payload.id));
   if (!track) track = await lookupTrackById(payload.id);
   if (!track) return false;
 
@@ -3536,12 +3579,28 @@ function bindEvents() {
     state.customArtist = null;
     dom.customArtistBanner.classList.add('hidden');
     state.nextPreloadedTrack = null;
+    infinitePool.ensureForFilters(state.filters, 35).then((added) => {
+      if (added > 0 && state.mode === 'unlimited' && !dom.emptyPoolCard.classList.contains('hidden')) {
+        startUnlimitedRound(false);
+      }
+    });
     startUnlimitedRound(false);
   };
   dom.regionFilter.addEventListener('change', onFilterChange);
   dom.genreFilter.addEventListener('change', onFilterChange);
   dom.eraFilter.addEventListener('change', onFilterChange);
   dom.artistFilter.addEventListener('change', onFilterChange);
+
+  dom.expandPoolBtn?.addEventListener('click', async () => {
+    audioEngine.playSfx('tick');
+    const added = await infinitePool.expandBatches(5, state.filters);
+    if (added > 0) {
+      showToast(t('expandPoolAdded', { count: added.toLocaleString() }), 'success');
+      if (state.mode === 'unlimited' && !dom.emptyPoolCard.classList.contains('hidden')) {
+        startUnlimitedRound(false);
+      }
+    }
+  });
 
   dom.clearFiltersBtn.addEventListener('click', resetAllFilters);
   dom.emptyClearBtn.addEventListener('click', resetAllFilters);
@@ -3848,12 +3907,18 @@ function bindEvents() {
   dom.vsRegionSelect.addEventListener('change', syncHostConfig);
   dom.vsDiffSelect.addEventListener('change', syncHostConfig);
 
-  dom.startOnlineMatchBtn.addEventListener('click', () => {
+  dom.startOnlineMatchBtn.addEventListener('click', async () => {
     if (!onlineRoom.isHost || !onlineRoom.state) return;
     audioEngine.playSfx('tick');
     const cfg = onlineRoom.state.config;
-    const tracks = pickRandomTrackList(cfg.rounds, { region: cfg.region, difficulty: cfg.difficulty });
-    onlineRoom.startMatch(tracks);
+    dom.startOnlineMatchBtn.disabled = true;
+    try {
+      await infinitePool.ensureForFilters({ region: cfg.region, difficulty: cfg.difficulty }, cfg.rounds * 2);
+      const tracks = pickRandomTrackList(cfg.rounds, { region: cfg.region, difficulty: cfg.difficulty });
+      onlineRoom.startMatch(tracks);
+    } finally {
+      dom.startOnlineMatchBtn.disabled = false;
+    }
   });
 
   dom.guestReadyBtn.addEventListener('click', () => {
@@ -4100,6 +4165,11 @@ async function init() {
       dom.dailyCountdown.textContent = getDailyCountdown();
     }
   }, 1000);
+
+  infinitePool.subscribe(() => {
+    updatePoolCountUI();
+  });
+  infinitePool.init();
 
   const handledHash = await checkIncomingHash();
   if (!handledHash) startUnlimitedRound(false);
