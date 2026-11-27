@@ -47,6 +47,13 @@ import {
   sanitizeRoomCode,
 } from './multiplayer.js';
 import { AI_RIVALS, aiRival } from './aiRival.js';
+import {
+  SlidingPill,
+  WaveformCanvasRenderer,
+  SonicOrbRenderer,
+  attachMagneticPull,
+  attach3dTilt,
+} from './motion.js';
 
 // ============================================================================
 // Global State
@@ -57,8 +64,8 @@ const profile = loadProfile();
 const t = createTranslator(() => settings.lang);
 
 const PARTY_COLORS = [
-  '#f5a623', '#26cf84', '#e5534b', '#38bdf8',
-  '#f97316', '#ec4899', '#a3e635', '#eab308',
+  '#18e299', '#38bdf8', '#fb7185', '#facc15',
+  '#f97316', '#ec4899', '#a3e635', '#2dd4bf',
 ];
 
 const QUICK_MIXES = {
@@ -174,10 +181,12 @@ const $ = (id) => document.getElementById(id);
 
 const dom = {
   html: document.documentElement,
+  fpsBadge: $('fpsBadge'),
   confettiCanvas: $('confettiCanvas'),
   floatingReactions: $('floatingReactions'),
 
   brandBtn: $('brandBtn'),
+  modeNav: $('modeNav'),
   modeTabs: document.querySelectorAll('.mode-tab'),
   dailyDot: $('dailyDot'),
   onlineLiveDot: $('onlineLiveDot'),
@@ -201,11 +210,15 @@ const dom = {
   survivalView: $('survivalView'),
   versusView: $('versusView'),
 
-  // Filters
+  // Single-Row Toolbar & Filter Modal
   filterSection: $('filterSection'),
+  openFilterModalBtn: $('openFilterModalBtn'),
+  activeFilterSummary: $('activeFilterSummary'),
+  filterModal: $('filterModal'),
+  filterModalCount: $('filterModalCount'),
+  modalResetFiltersBtn: $('modalResetFiltersBtn'),
+  applyFilterModalBtn: $('applyFilterModalBtn'),
   quickMixRow: $('quickMixRow'),
-  filterControlsRow: $('filterControlsRow'),
-  toggleFiltersBtn: $('toggleFiltersBtn'),
   diffPills: document.querySelectorAll('.diff-pill'),
   regionFilter: $('regionFilter'),
   genreFilter: $('genreFilter'),
@@ -260,7 +273,6 @@ const dom = {
 
   stageHeadline: $('stageHeadline'),
   radialCanvas: $('radialCanvas'),
-  discShockwave: $('discShockwave'),
   playDiscBtn: $('playDiscBtn'),
   playIconSvg: $('playIconSvg'),
   stopIconSvg: $('stopIconSvg'),
@@ -274,11 +286,7 @@ const dom = {
 
   timelineWrap: $('timelineWrap'),
   waveformTrack: $('waveformTrack'),
-  unlockedMask: $('unlockedMask'),
-  waveformBars: $('waveformBars'),
-  lockedVeil: $('lockedVeil'),
-  playheadCursor: $('playheadCursor'),
-  stageTicks: $('stageTicks'),
+  waveformCanvas: $('waveformCanvas'),
   stageAxis: $('stageAxis'),
 
   playbackStrip: $('playbackStrip'),
@@ -427,6 +435,7 @@ const dom = {
   settingsVolumeVal: $('settingsVolumeVal'),
   sfxToggle: $('sfxToggle'),
   easySearchToggle: $('easySearchToggle'),
+  fpsToggle: $('fpsToggle'),
   stageTogglesRow: $('stageTogglesRow'),
   setSpotlightSeg: $('setSpotlightSeg'),
   setLayoutSeg: $('setLayoutSeg'),
@@ -458,6 +467,12 @@ const dom = {
   helpModal: $('helpModal'),
   toastStack: $('toastStack'),
 };
+
+// High-refresh-rate GPU & spring physics controllers
+let navGlider = null;
+let vsTabGlider = null;
+let waveformRenderer = null;
+let sonicOrb = null;
 
 // ============================================================================
 // Utility, Haptics & Visual Helpers
@@ -525,6 +540,14 @@ function formatClock(sec) {
   return `${m}:${r}`;
 }
 
+function getActiveAccentRgb() {
+  if (state.roundStatus === 'won') {
+    return state.wonStageIndex === 0 ? '250, 204, 21' : '24, 226, 153';
+  }
+  if (state.roundStatus === 'lost') return '251, 113, 133';
+  return settings.theme === 'light' ? '5, 150, 105' : '24, 226, 153';
+}
+
 function setSpotlightTint(rgb) {
   dom.html.style.setProperty('--spot-rgb', rgb);
 }
@@ -535,9 +558,7 @@ function setArtworkWash(rgb, opacity) {
 }
 
 function triggerShockwave() {
-  dom.discShockwave.classList.remove('pulse');
-  void dom.discShockwave.offsetWidth;
-  dom.discShockwave.classList.add('pulse');
+  sonicOrb?.triggerRipple(getActiveAccentRgb());
 }
 
 function popScoreDelta(delta, isInstant = false) {
@@ -604,55 +625,73 @@ function extractDominantColor(imgEl) {
       return `${Math.round(r / count)}, ${Math.round(g / count)}, ${Math.round(b / count)}`;
     }
   } catch {}
-  return '245, 166, 35';
+  return '24, 226, 153';
 }
 
 // ============================================================================
-// Confetti Engine
+// Frame-Independent High-Refresh-Rate Confetti Engine (60–360Hz+)
 // ============================================================================
 
 const confettiParticles = [];
 let confettiRaf = null;
+let confettiLastNow = 0;
 
 function launchConfetti(intense = false) {
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const canvas = dom.confettiCanvas;
-  canvas.width = window.innerWidth;
-  canvas.height = window.innerHeight;
-  const count = intense ? 95 : 46;
-  const palette = ['#f5a623', '#26cf84', '#f3efe9', '#f97316', '#fde047'];
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.width = Math.round(window.innerWidth * dpr);
+  canvas.height = Math.round(window.innerHeight * dpr);
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  const count = intense ? 96 : 48;
+  const palette = ['#18e299', '#38bdf8', '#facc15', '#f1f5f9', '#fb7185'];
 
   for (let i = 0; i < count; i++) {
     const angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.45;
-    const speed = (intense ? 9 : 6.5) + Math.random() * 8;
+    const speed = (intense ? 9.5 : 6.8) + Math.random() * 8.5;
     confettiParticles.push({
-      x: canvas.width * (0.35 + Math.random() * 0.3),
-      y: canvas.height * 0.42,
+      x: w * (0.34 + Math.random() * 0.32),
+      y: h * 0.42,
       vx: Math.cos(angle) * speed,
-      vy: Math.sin(angle) * speed - 2.5,
-      size: 5 + Math.random() * 5,
+      vy: Math.sin(angle) * speed - 2.4,
+      size: 5 + Math.random() * 5.5,
       color: palette[Math.floor(Math.random() * palette.length)],
       rot: Math.random() * Math.PI * 2,
-      vrot: (Math.random() - 0.5) * 0.25,
+      vrot: (Math.random() - 0.5) * 0.24,
       life: 1,
     });
   }
-  if (!confettiRaf) animateConfetti();
+  if (!confettiRaf) {
+    confettiLastNow = performance.now();
+    confettiRaf = requestAnimationFrame(animateConfetti);
+  }
 }
 
-function animateConfetti() {
+function animateConfetti(now) {
+  const dtSec = Math.min(0.05, Math.max(0.001, (now - confettiLastNow) / 1000));
+  confettiLastNow = now;
+  const step = dtSec * 60;
+
   const canvas = dom.confettiCanvas;
   const ctx = canvas.getContext('2d');
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const h = window.innerHeight;
+
+  ctx.save();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, window.innerWidth, h);
+
+  const drag = Math.pow(0.99, step);
   for (let i = confettiParticles.length - 1; i >= 0; i--) {
     const p = confettiParticles[i];
-    p.x += p.vx;
-    p.y += p.vy;
-    p.vy += 0.28;
-    p.vx *= 0.99;
-    p.rot += p.vrot;
-    p.life -= 0.013;
-    if (p.life <= 0 || p.y > canvas.height + 20) {
+    p.x += p.vx * step;
+    p.y += p.vy * step;
+    p.vy += 0.28 * step;
+    p.vx *= drag;
+    p.rot += p.vrot * step;
+    p.life -= 0.013 * step;
+    if (p.life <= 0 || p.y > h + 24) {
       confettiParticles.splice(i, 1);
       continue;
     }
@@ -664,6 +703,8 @@ function animateConfetti() {
     ctx.fillRect(-p.size / 2, -p.size / 3, p.size, p.size * 0.62);
     ctx.restore();
   }
+  ctx.restore();
+
   if (confettiParticles.length > 0) confettiRaf = requestAnimationFrame(animateConfetti);
   else {
     confettiRaf = null;
@@ -725,6 +766,8 @@ function applySettingsToDom() {
 
   dom.sfxToggle.checked = settings.sfx;
   dom.easySearchToggle.checked = settings.easySearch;
+  dom.fpsToggle.checked = Boolean(settings.showFps);
+  dom.fpsBadge.classList.toggle('hidden', !settings.showFps);
 
   dom.cueModeToggleBtn.classList.toggle('mode-start', settings.cueMode === 'start');
   dom.cueModeLabel.textContent = settings.cueMode === 'smart' ? t('smartCue') : t('fromStart');
@@ -737,6 +780,12 @@ function applySettingsToDom() {
 
   renderStageToggles();
   applyTranslations();
+
+  requestAnimationFrame(() => {
+    waveformRenderer?.resize();
+    navGlider?.measure();
+    vsTabGlider?.measure();
+  });
 }
 
 function syncSegGroup(container, dataAttr, activeVal) {
@@ -763,35 +812,66 @@ function applyTranslations() {
   if (state.customArtist) {
     dom.customArtistBannerText.textContent = t('artistCustomActive', { name: state.customArtist.name });
   }
+  requestAnimationFrame(() => {
+    navGlider?.measure();
+    vsTabGlider?.measure();
+  });
 }
 
 // ============================================================================
-// Timeline & 60fps Radial Visualizer + Progress Arc + Versus Live Clock Loop
+// High-Refresh-Rate (120Hz/144Hz/240Hz+) GPU Canvas & Spring Physics Engine
 // ============================================================================
 
-let waveformBarEls = [];
+function initMotionEngine() {
+  navGlider = new SlidingPill(dom.modeNav, '.mode-tab.active');
+  dom.vsSubTabs.classList.add('has-glider');
+  vsTabGlider = new SlidingPill(dom.vsSubTabs, '.seg-btn.active');
+
+  waveformRenderer = new WaveformCanvasRenderer(dom.waveformCanvas);
+  sonicOrb = new SonicOrbRenderer(dom.radialCanvas);
+
+  attachMagneticPull(dom.playDiscBtn, 8);
+  attach3dTilt(dom.revealArtworkWrap, 11);
+
+  dom.waveformTrack.addEventListener('pointermove', (e) => {
+    const r = dom.waveformTrack.getBoundingClientRect();
+    if (r.width > 0 && waveformRenderer) {
+      waveformRenderer.hoverPct = Math.max(0, Math.min(100, ((e.clientX - r.left) / r.width) * 100));
+    }
+  });
+  dom.waveformTrack.addEventListener('pointerleave', () => {
+    if (waveformRenderer) waveformRenderer.hoverPct = -1;
+  });
+
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(() => {
+      waveformRenderer?.resize();
+    });
+    ro.observe(dom.waveformTrack);
+  }
+
+  window.addEventListener('resize', () => {
+    waveformRenderer?.resize();
+    navGlider?.measure(true);
+    vsTabGlider?.measure(true);
+  });
+
+  if (document.fonts?.ready) {
+    document.fonts.ready.then(() => {
+      navGlider?.measure(true);
+      vsTabGlider?.measure(true);
+    });
+  }
+
+  initTimelineDOM();
+}
 
 function initTimelineDOM() {
-  dom.waveformBars.innerHTML = '';
-  waveformBarEls = [];
-  for (let i = 0; i < 72; i++) {
-    const bar = document.createElement('span');
-    bar.className = 'wf-bar';
-    bar.style.height = '26%';
-    dom.waveformBars.appendChild(bar);
-    waveformBarEls.push(bar);
-  }
-
-  dom.stageTicks.innerHTML = '';
-  let acc = 0;
-  for (let i = 0; i < STAGES.length - 1; i++) {
-    acc += STAGES[i].pctWidth;
-    const tick = document.createElement('span');
-    tick.className = 'stage-tick';
-    tick.style.left = `${acc}%`;
-    dom.stageTicks.appendChild(tick);
-  }
   renderTimelineAxis();
+  requestAnimationFrame(() => {
+    waveformRenderer?.resize();
+    navGlider?.measure(true);
+  });
 }
 
 function renderTimelineAxis() {
@@ -810,115 +890,111 @@ function renderTimelineAxis() {
 }
 
 function applyWaveformPeaks(peaks) {
-  const arr = peaks && peaks.length === 72 ? peaks : new Array(72).fill(0.32);
-  waveformBarEls.forEach((el, i) => {
-    el.style.height = `${Math.round(16 + arr[i] * 82)}%`;
-  });
+  const arr = peaks && peaks.length ? peaks : new Array(72).fill(0.32);
+  waveformRenderer?.setPeaks(arr);
 }
 
-function updateTimelineMask(playheadPct = 0) {
-  const unlockedPct =
-    state.roundStatus === 'won' || state.roundStatus === 'lost' ? 100 : stageEndPct(state.stageIndex);
-
-  dom.unlockedMask.style.width = `${unlockedPct}%`;
-  dom.lockedVeil.style.left = `${unlockedPct}%`;
+function updateTimelineMask() {
+  const isRevealed = state.roundStatus === 'won' || state.roundStatus === 'lost';
+  waveformRenderer?.setUnlockedStage(state.stageIndex, isRevealed);
   dom.waveformTrack.setAttribute('aria-valuenow', String(STAGES[state.stageIndex]?.seconds || 0.1));
-
-  waveformBarEls.forEach((el, idx) => {
-    const barPct = ((idx + 0.5) / waveformBarEls.length) * 100;
-    const isUnlocked = barPct <= unlockedPct;
-    const isPlayed = audioEngine.isPlaying && audioEngine.playMode === 'clue' && barPct <= playheadPct;
-    el.classList.toggle('unlocked', isUnlocked);
-    el.classList.toggle('played', isPlayed);
-  });
 }
 
 let smoothEnergy = 0;
-let idlePhase = 0;
 
 function startVisualLoop() {
-  const canvas = dom.radialCanvas;
-  const ctx = canvas.getContext('2d');
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = 280 * dpr;
-  canvas.height = 280 * dpr;
-  ctx.scale(dpr, dpr);
+  let lastNow = performance.now();
+  let fpsFrameCount = 0;
+  let fpsWindowStart = lastNow;
+  let lastTimerText = '';
+  let lastPreviewLabel = '';
+  let lastSpotEnergySent = -1;
 
-  function frame() {
-    idlePhase += 0.024;
+  function frame(now) {
+    const dtSec = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
+    lastNow = now;
+
+    // Optional Live Refresh-Rate Monitor (60 / 120 / 144 / 240Hz+)
+    if (settings.showFps) {
+      fpsFrameCount += 1;
+      const elapsedFps = now - fpsWindowStart;
+      if (elapsedFps >= 500) {
+        const fps = Math.round((fpsFrameCount * 1000) / elapsedFps);
+        dom.fpsBadge.textContent = `${fps} FPS`;
+        fpsFrameCount = 0;
+        fpsWindowStart = now;
+      }
+    } else {
+      fpsFrameCount = 0;
+      fpsWindowStart = now;
+    }
+
+    // Step spring-gliding pills (zero layout reads in rAF!)
+    navGlider?.tick(dtSec);
+    vsTabGlider?.tick(dtSec);
+
+    // Frame-independent exponential audio energy smoothing
     const metrics = audioEngine.getLiveAudioMetrics();
     const targetEnergy = audioEngine.isPlaying ? metrics.energy : 0;
-    smoothEnergy += (targetEnergy - smoothEnergy) * 0.22;
+    const smoothFactor = 1 - Math.exp(-14 * dtSec);
+    smoothEnergy += (targetEnergy - smoothEnergy) * smoothFactor;
 
-    if (settings.spotlight === 'real') {
+    if (settings.spotlight === 'real' && Math.abs(smoothEnergy - lastSpotEnergySent) > 0.002) {
+      lastSpotEnergySent = smoothEnergy;
       dom.html.style.setProperty('--spot-energy', smoothEnergy.toFixed(3));
     }
 
-    ctx.clearRect(0, 0, 280, 280);
-    const cx = 140;
-    const cy = 140;
-    const baseR = 67;
-    const barCount = 56;
-    const isLight = settings.theme === 'light';
-    const accentHex =
-      state.roundStatus === 'won'
-        ? state.wonStageIndex === 0
-          ? '#f5a623'
-          : '#26cf84'
-        : state.roundStatus === 'lost'
-        ? '#e5534b'
-        : isLight
-        ? '#d97706'
-        : '#f5a623';
+    const isCluePlaying = audioEngine.isPlaying && audioEngine.playMode === 'clue';
+    const targetDur = STAGES[state.stageIndex]?.seconds || 0.1;
+    const elapsedSec = isCluePlaying ? audioEngine.getElapsedSec() : 0;
+    const playheadPct = isCluePlaying ? timeToProgressPct(Math.min(elapsedSec, targetDur)) : 0;
+    const accentRgb = getActiveAccentRgb();
 
-    for (let i = 0; i < barCount; i++) {
-      const theta = (i / barCount) * Math.PI * 2 - Math.PI / 2;
-      let mag = 0.08 + Math.sin(idlePhase + i * 0.35) * 0.04;
-      if (audioEngine.isPlaying && metrics.bins) {
-        const binIdx = Math.floor((i / barCount) * 44) + 2;
-        mag = Math.max(0.1, Math.pow((metrics.bins[binIdx] || 0) / 255, 1.15));
-      } else if (audioEngine.isPlaying) {
-        mag = 0.28 + Math.abs(Math.sin(idlePhase * 4.5 + i * 0.7)) * 0.45;
-      }
+    const playActive = activeViewName === 'play' && state.roundStatus !== 'won' && state.roundStatus !== 'lost';
+    if (playActive) {
+      // Render High-DPI Sonic Orb + Harmonic Frequency Ring + Shockwaves + Arc
+      sonicOrb?.render({
+        dtSec,
+        isPlaying: isCluePlaying,
+        elapsedSec,
+        targetDur,
+        bins: metrics.bins,
+        energy: smoothEnergy,
+        accentRgb,
+        style: settings.style,
+        theme: settings.theme,
+      });
 
-      const len = 6 + mag * (audioEngine.isPlaying ? 36 : 10);
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(theta) * baseR, cy + Math.sin(theta) * baseR);
-      ctx.lineTo(cx + Math.cos(theta) * (baseR + len), cy + Math.sin(theta) * (baseR + len));
-      ctx.strokeStyle = accentHex;
-      ctx.globalAlpha = audioEngine.isPlaying ? 0.35 + mag * 0.65 : 0.22;
-      ctx.lineWidth = settings.style === 'arcade' ? 3.2 : 2.3;
-      ctx.lineCap = settings.style === 'arcade' ? 'butt' : 'round';
-      ctx.stroke();
+      // Render High-DPI 84-bar Spring Canvas Waveform (zero DOM thrashing!)
+      waveformRenderer?.render({
+        dtSec,
+        playheadPct,
+        isPlaying: isCluePlaying,
+        theme: settings.theme,
+        style: settings.style,
+        accentRgb,
+        energy: smoothEnergy,
+      });
     }
 
-    // Precision Sweeping Circular Progress Arc around the Play Disc!
-    if (audioEngine.isPlaying && audioEngine.playMode === 'clue') {
-      const elapsed = audioEngine.getElapsedSec();
-      const targetDur = STAGES[state.stageIndex]?.seconds || 0.1;
-      const frac = Math.min(1, elapsed / targetDur);
-      ctx.globalAlpha = 0.95;
-      ctx.beginPath();
-      ctx.arc(cx, cy, 61, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2);
-      ctx.strokeStyle = accentHex;
-      ctx.lineWidth = 3.2;
-      ctx.lineCap = 'round';
-      ctx.stroke();
-
-      const pct = timeToProgressPct(Math.min(elapsed, targetDur));
-      dom.playheadCursor.classList.add('active');
-      dom.playheadCursor.style.left = `${pct}%`;
-      dom.statusTimer.textContent = `${elapsed.toFixed(2)}s / ${targetDur.toFixed(targetDur < 1 ? 2 : 1)}s`;
-      updateTimelineMask(pct);
+    if (isCluePlaying) {
+      const nextText = `${elapsedSec.toFixed(2)}s / ${targetDur.toFixed(targetDur < 1 ? 2 : 1)}s`;
+      if (nextText !== lastTimerText) {
+        lastTimerText = nextText;
+        dom.statusTimer.textContent = nextText;
+      }
     } else if (audioEngine.isPlaying && audioEngine.playMode === 'preview') {
       const totalDur = state.loadedAudio?.duration || 30;
       const pos = Math.min(totalDur, audioEngine.playOffsetSec + audioEngine.getElapsedSec());
       dom.fpProgressFill.style.width = `${(pos / totalDur) * 100}%`;
-      dom.fpTimeLabel.textContent = `${formatClock(pos)} / ${formatClock(totalDur)}`;
+      const pText = `${formatClock(pos)} / ${formatClock(totalDur)}`;
+      if (pText !== lastPreviewLabel) {
+        lastPreviewLabel = pText;
+        dom.fpTimeLabel.textContent = pText;
+      }
     } else {
-      dom.playheadCursor.classList.remove('active');
+      lastTimerText = '';
     }
-    ctx.globalAlpha = 1;
 
     // Live Online / AI Versus Round Countdown Clock & Buzz Cooldown
     updateLiveVersusClocks();
@@ -1008,7 +1084,10 @@ function pickRandomTrackList(count, filterObj = {}) {
 
 function updatePoolCountUI() {
   const pool = getFilteredPool();
-  dom.poolCountBadge.textContent = t('songsInPool', { count: pool.length });
+  const countStr = t('songsInPool', { count: pool.length });
+  dom.poolCountBadge.textContent = countStr;
+  if (dom.filterModalCount) dom.filterModalCount.textContent = countStr;
+
   const hasAny =
     state.filters.difficulty !== 'all' ||
     state.filters.region !== 'all' ||
@@ -1016,7 +1095,35 @@ function updatePoolCountUI() {
     state.filters.era !== 'all' ||
     state.filters.artist !== 'all' ||
     Boolean(state.customArtist);
+
   dom.clearFiltersBtn.classList.toggle('hidden', !hasAny);
+  dom.openFilterModalBtn?.classList.toggle('has-filters', hasAny);
+
+  if (dom.activeFilterSummary) {
+    if (state.customArtist) {
+      dom.activeFilterSummary.textContent = state.customArtist.name;
+    } else if (state.activeMix) {
+      const mixI18nKey = 'mix' + state.activeMix.charAt(0).toUpperCase() + state.activeMix.slice(1);
+      dom.activeFilterSummary.textContent = t(mixI18nKey);
+    } else if (hasAny) {
+      const parts = [];
+      if (state.filters.region !== 'all') {
+        parts.push(t('reg' + state.filters.region.charAt(0).toUpperCase() + state.filters.region.slice(1)));
+      }
+      if (state.filters.difficulty !== 'all') parts.push(getDiffLabel(state.filters.difficulty));
+      if (state.filters.genre !== 'all') {
+        parts.push(t('genre' + state.filters.genre.charAt(0).toUpperCase() + state.filters.genre.slice(1)));
+      }
+      if (state.filters.era !== 'all') {
+        parts.push(t('era' + state.filters.era.charAt(0).toUpperCase() + state.filters.era.slice(1)));
+      }
+      if (state.filters.artist !== 'all') parts.push(state.filters.artist);
+      dom.activeFilterSummary.textContent =
+        parts.length > 2 ? `${parts[0]} · ${parts[1]} +${parts.length - 2}` : parts.join(' · ');
+    } else {
+      dom.activeFilterSummary.textContent = 'Filter & Mix';
+    }
+  }
 }
 
 function applyQuickMix(mixKey) {
@@ -1111,14 +1218,14 @@ function beginRound(track, { autoPlay = false, resetAttempts = true } = {}) {
 
   const isVs = state.mode === 'online_vs' || state.mode === 'ai_vs';
 
-  setSpotlightTint('245, 166, 35');
-  setArtworkWash('245, 166, 35', 0);
+  setSpotlightTint('24, 226, 153');
+  setArtworkWash('24, 226, 153', 0);
   dom.gameConsole.classList.remove('win-flash', 'instant-flash', 'shake');
   dom.stageHeadline.classList.toggle('hidden', isVs);
   dom.statusReadout.classList.remove('hidden');
   dom.timelineWrap.classList.remove('hidden');
   dom.playDiscBtn.classList.remove('hidden', 'is-playing');
-  dom.playheadCursor.classList.remove('active');
+  dom.radialCanvas.classList.remove('revealed-dim');
   dom.revealArtworkWrap.classList.add('hidden');
   dom.revealArtworkWrap.classList.remove('show-vinyl', 'spinning');
   dom.guessArea.classList.remove('hidden');
@@ -1455,19 +1562,19 @@ function renderRevealShell({ won, stageIndex, roundScore, track, vsStandingsHtml
 
   if (won) {
     const isInstant = stageIndex === 0;
-    setSpotlightTint(isInstant ? '245, 166, 35' : '38, 207, 132');
+    setSpotlightTint(isInstant ? '250, 204, 21' : '24, 226, 153');
     dom.gameConsole.classList.add(isInstant ? 'instant-flash' : 'win-flash');
     launchConfetti(isInstant);
     popScoreDelta(roundScore, isInstant);
   } else {
-    setSpotlightTint('229, 83, 75');
+    setSpotlightTint('251, 113, 133');
   }
 
   dom.playDiscBtn.classList.add('hidden');
+  dom.radialCanvas.classList.add('revealed-dim');
   dom.stageHeadline.classList.add('hidden');
   dom.statusReadout.classList.add('hidden');
   dom.timelineWrap.classList.add('hidden');
-  dom.playheadCursor.classList.remove('active');
   dom.vsWaitingBanner.classList.add('hidden');
   dom.vsAlertStrip.classList.add('hidden');
 
@@ -2533,14 +2640,37 @@ function renderVersusHub() {
 
   renderProfilePicker();
   if (state.vsSubTab === 'local') renderPartySetup();
+  requestAnimationFrame(() => vsTabGlider?.measure());
 }
 
+let activeViewName = 'play';
+
 function showView(viewName) {
-  dom.playView.classList.toggle('hidden', viewName !== 'play');
-  dom.dailyIntroView.classList.toggle('hidden', viewName !== 'daily');
-  dom.archiveView.classList.toggle('hidden', viewName !== 'archive');
-  dom.survivalView.classList.toggle('hidden', viewName !== 'survival');
-  dom.versusView.classList.toggle('hidden', viewName !== 'versus');
+  const views = {
+    play: dom.playView,
+    daily: dom.dailyIntroView,
+    archive: dom.archiveView,
+    survival: dom.survivalView,
+    versus: dom.versusView,
+  };
+  const changed = activeViewName !== viewName;
+  activeViewName = viewName;
+
+  Object.entries(views).forEach(([key, el]) => {
+    const show = key === viewName;
+    el.classList.toggle('hidden', !show);
+    if (show && changed) {
+      el.classList.remove('view-entering');
+      void el.offsetWidth;
+      el.classList.add('view-entering');
+    }
+  });
+
+  requestAnimationFrame(() => {
+    navGlider?.measure();
+    if (viewName === 'play') waveformRenderer?.resize();
+    if (viewName === 'versus') vsTabGlider?.measure();
+  });
 }
 
 function switchMode(newMode) {
@@ -2556,6 +2686,7 @@ function switchMode(newMode) {
 
   state.mode = newMode;
   dom.modeTabs.forEach((tab) => tab.classList.toggle('active', tab.dataset.mode === newMode));
+  navGlider?.measure();
   dom.filterSection.classList.toggle('hidden', newMode !== 'unlimited');
   dom.emptyPoolCard.classList.add('hidden');
   dom.gameConsole.classList.remove('hidden');
@@ -3361,11 +3492,14 @@ function bindEvents() {
 
   dom.clearFiltersBtn.addEventListener('click', resetAllFilters);
   dom.emptyClearBtn.addEventListener('click', resetAllFilters);
-  dom.toggleFiltersBtn.addEventListener('click', () => {
+  dom.openFilterModalBtn.addEventListener('click', () => openModal('filterModal'));
+  dom.applyFilterModalBtn.addEventListener('click', () => {
     audioEngine.playSfx('tick');
-    const isOpen = dom.filterControlsRow.classList.toggle('expanded');
-    dom.toggleFiltersBtn.classList.toggle('active', isOpen);
-    dom.toggleFiltersBtn.setAttribute('aria-expanded', String(isOpen));
+    closeModal('filterModal');
+  });
+  dom.modalResetFiltersBtn.addEventListener('click', () => {
+    audioEngine.playSfx('tick');
+    resetAllFilters();
   });
   dom.rerollBtn.addEventListener('click', () => {
     audioEngine.playSfx('tick');
@@ -3813,6 +3947,11 @@ function bindEvents() {
     settings.easySearch = dom.easySearchToggle.checked;
     saveSettings(settings);
   });
+  dom.fpsToggle.addEventListener('change', () => {
+    settings.showFps = dom.fpsToggle.checked;
+    saveSettings(settings);
+    applySettingsToDom();
+  });
 
   dom.resetStatsBtn.addEventListener('click', () => {
     if (window.confirm(t('statResetConfirm'))) {
@@ -3830,6 +3969,7 @@ function bindEvents() {
     const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
 
     if (e.key === 'Escape') {
+      closeModal('filterModal');
       closeModal('settingsBackdrop');
       closeModal('customArtistModal');
       closeModal('statsModal');
@@ -3886,7 +4026,7 @@ async function init() {
     dom.artistFilter.appendChild(opt);
   });
 
-  initTimelineDOM();
+  initMotionEngine();
   renderProfilePicker();
   applySettingsToDom();
   updateDailyNavDot();

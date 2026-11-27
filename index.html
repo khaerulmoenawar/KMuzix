@@ -4,25 +4,30 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>SongPulse — Tebak Lagu 0,1 Detik &amp; Online Versus | Music Quiz</title>
-  <meta name="description" content="Game tebak lagu mulai dari cuplikan 0,1 detik dengan Online 1v1 Versus, Party Room hingga 16 pemain, Harian 5, Arsip, Survival, &amp; mode Artis Bebas — gratis tanpa akun.">
-  <meta name="theme-color" content="#131211">
+  <meta name="description" content="Game tebak lagu mulai dari cuplikan 0,1 detik dengan tampilan Liquid Glass ultra-fluid 120Hz+, Online 1v1 Versus, Party Room hingga 16 pemain, Harian 5, Arsip, Survival &amp; mode Artis Bebas.">
+  <meta name="theme-color" content="#080a0e">
   <meta property="og:title" content="SongPulse — Guess the Song from 0.1s &amp; Online Versus">
   <meta property="og:description" content="Listen to 0.1s of a real track, duel friends live online in 1v1 or Party Rooms, or grind 494+ Global, Indo &amp; K-Pop tracks.">
   <meta property="og:type" content="website">
   <link rel="manifest" href="manifest.json">
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23161412'/%3E%3Ccircle cx='32' cy='32' r='22' fill='none' stroke='%23f5a623' stroke-width='3' opacity='0.28'/%3E%3Crect x='18' y='26' width='4.5' height='12' rx='2.25' fill='%23f5a623'/%3E%3Crect x='25.5' y='17' width='4.5' height='30' rx='2.25' fill='%23f5a623'/%3E%3Crect x='33.5' y='22' width='4.5' height='20' rx='2.25' fill='%23f3efe9'/%3E%3Crect x='41.5' y='28' width='4.5' height='8' rx='2.25' fill='%23f5a623'/%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%230b0f15'/%3E%3Ccircle cx='32' cy='32' r='22' fill='none' stroke='%2318e299' stroke-width='2.6' opacity='0.34'/%3E%3Crect x='18' y='26' width='4.5' height='12' rx='2.25' fill='%2318e299'/%3E%3Crect x='25.5' y='17' width='4.5' height='30' rx='2.25' fill='%2318e299'/%3E%3Crect x='33.5' y='22' width='4.5' height='20' rx='2.25' fill='%23f7f9fc'/%3E%3Crect x='41.5' y='28' width='4.5' height='8' rx='2.25' fill='%2318e299'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-  <!-- Atmospheric Overhead Volumetric Spotlight & Subtle Film Grain -->
+  <!-- GPU-Composited Liquid Ambient Light Pools + Artwork Bloom + Film Micro-Grain -->
   <div class="ambient-layer" aria-hidden="true">
+    <div id="ambientOrbA" class="ambient-orb orb-a"></div>
+    <div id="ambientOrbB" class="ambient-orb orb-b"></div>
     <div id="spotlightBeam" class="spotlight-beam"></div>
     <div id="artworkWash" class="artwork-wash"></div>
     <div class="grain-overlay"></div>
   </div>
+
+  <!-- Live Optional FPS Counter Badge -->
+  <div id="fpsBadge" class="fps-badge mono hidden" aria-hidden="true">120 FPS</div>
 
   <!-- Confetti & Floating Reactions Layers -->
   <canvas id="confettiCanvas" class="confetti-canvas" aria-hidden="true"></canvas>
@@ -30,7 +35,7 @@
 
   <!-- Main App Shell -->
   <div id="appShell" class="app-shell">
-    <!-- Top Header -->
+    <!-- Floating Liquid Glass Header -->
     <header class="top-header">
       <div class="header-left">
         <button id="brandBtn" class="brand-mark" type="button" aria-label="SongPulse Home">
@@ -41,8 +46,8 @@
         </button>
       </div>
 
-      <!-- Mode Switcher (5 Crisp Pills) -->
-      <nav class="mode-nav" aria-label="Game modes">
+      <!-- Mode Switcher with Spring-Animated Sliding Pill Glider -->
+      <nav id="modeNav" class="mode-nav" aria-label="Game modes">
         <button id="navUnlimited" class="mode-tab active" data-mode="unlimited" type="button">
           <span data-i18n="navUnlimited">Bebas</span>
         </button>
@@ -68,13 +73,13 @@
           <span id="langBadge">EN</span>
         </button>
         <button id="statsBtn" class="icon-btn" type="button" aria-label="Statistics" title="Statistics">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 20V10"/><path d="M12 20V4"/><path d="M6 20v-6"/></svg>
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 20V10"/><path d="M12 20V4"/><path d="M6 20v-6"/></svg>
         </button>
         <button id="settingsBtn" class="icon-btn" type="button" aria-label="UI & Audio Settings" title="UI & Audio Settings">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
         </button>
         <button id="helpBtn" class="icon-btn" type="button" aria-label="How to play" title="How to play">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
         </button>
       </div>
     </header>
@@ -193,7 +198,6 @@
       <!-- ============ VIEW: ONLINE VERSUS & MULTIPLAYER HUB ============ -->
       <section id="versusView" class="panel-view hidden" aria-label="Online Versus & Multiplayer">
         <div class="console-card wide-panel vs-hub-card">
-          <!-- Sub-Tabs (Hidden when actively inside an online lobby/podium) -->
           <div id="vsSubTabsWrap" class="vs-subtabs-wrap">
             <div class="panel-eyebrow">
               <span class="mono-tag">REAL-TIME P2P · 1v1 &amp; ROOMS</span>
@@ -208,16 +212,14 @@
               <button type="button" class="seg-btn" data-vstab="local" data-i18n="vsTabLocal">Lokal (1 Layar)</button>
             </div>
 
-            <!-- Stage Identity Strip (Shared for Online & AI) -->
             <div id="vsProfileStrip" class="vs-profile-strip">
               <div class="profile-avatar-picker" id="avatarPicker"></div>
               <input id="vsNicknameInput" class="profile-name-input" type="text" maxlength="18" autocomplete="off" data-i18n-placeholder="vsNamePlaceholder" placeholder="Tulis nama panggungmu...">
             </div>
           </div>
 
-          <!-- TAB 1A: ONLINE CREATE / JOIN LANDING -->
+          <!-- TAB 1A: ONLINE CREATE / JOIN -->
           <div id="onlineLandingBox" class="online-landing-grid">
-            <!-- Create Card -->
             <div class="online-box">
               <h2 class="online-box-title" data-i18n="vsCreateTitle">Buat Room Online</h2>
               <p class="online-box-desc" data-i18n="vsCreateDesc">Buka Duel 1v1 atau Party Room (2–16 pemain) lalu undang teman pakai link atau kode 6 huruf.</p>
@@ -228,7 +230,6 @@
               <button id="createOnlineRoomBtn" class="btn btn-primary btn-lg" type="button" data-i18n="vsCreateBtn">Buat Room</button>
             </div>
 
-            <!-- Join Card -->
             <div class="online-box">
               <h2 class="online-box-title" data-i18n="vsJoinTitle">Gabung ke Room</h2>
               <p class="online-box-desc" data-i18n="vsJoinDesc">Masukkan kode 6 karakter atau tempel link undangan dari temanmu.</p>
@@ -254,7 +255,6 @@
               </div>
             </div>
 
-            <!-- Live Connected Players -->
             <div class="lobby-section">
               <div class="lobby-section-head">
                 <h3 class="section-mini-title" data-i18n="vsPlayersTitle">Pemain di Room</h3>
@@ -263,7 +263,6 @@
               <div id="lobbyPlayersGrid" class="lobby-players-grid"></div>
             </div>
 
-            <!-- Match Ruleset & Pool Config (Editable by Host, Visible to Guest) -->
             <div class="lobby-section">
               <h3 class="section-mini-title" data-i18n="vsRulesetLabel">Mode Pertandingan</h3>
               <div id="lobbyRulesetGrid" class="ruleset-grid">
@@ -428,80 +427,25 @@
 
       <!-- ============ VIEW: CORE GAMEPLAY STAGE ============ -->
       <section id="playView" class="play-stage" aria-label="Music Quiz Game">
-        <!-- Unlimited Filter Bar -->
-        <div id="filterSection" class="filter-bar">
-          <!-- Quick Mix One-Click Presets -->
-          <div id="quickMixRow" class="quick-mix-row" role="group" aria-label="Curated quick mixes">
-            <button type="button" class="mix-chip" data-mix="indo2000s" data-i18n="mixIndo2000s">Nostalgia Indo 2000an</button>
-            <button type="button" class="mix-chip" data-mix="indoIndie" data-i18n="mixIndoIndie">Indie &amp; Galau Indo</button>
-            <button type="button" class="mix-chip" data-mix="iconic01" data-i18n="mixIconic01">Intro Ikonik 0,1d</button>
-            <button type="button" class="mix-chip" data-mix="kpop" data-i18n="mixKpop">Hits K-Pop</button>
-            <button type="button" class="mix-chip" data-mix="classicRock" data-i18n="mixClassicRock">Rock Klasik &amp; 80an</button>
-            <button type="button" class="mix-chip" data-mix="viral2020s" data-i18n="mixViral2020s">Hits 2020-an</button>
-          </div>
+        <!-- ULTRA-CLEAN SINGLE-ROW FLOATING STAGE BAR (Replaces cluttered 3-row dropdowns!) -->
+        <div id="filterSection" class="stage-toolbar">
+          <button id="openFilterModalBtn" class="toolbar-pill toolbar-filter-trigger" type="button">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+            <span id="activeFilterSummary">Filter &amp; Mix</span>
+            <span id="poolCountBadge" class="toolbar-count mono">494 lagu</span>
+          </button>
 
-          <!-- Top Strip: Difficulty Tier Pills + Pool Count / Reroll / Mobile Filter Toggle -->
-          <div class="filter-top-row">
-            <div class="diff-row" role="group" aria-label="Difficulty">
-              <button class="diff-pill active" data-diff="all" type="button" data-i18n="diffAny">Semua level</button>
-              <button class="diff-pill" data-diff="easy" type="button"><i class="tier-dot easy"></i><span data-i18n="diffEasy">Mudah</span></button>
-              <button class="diff-pill" data-diff="medium" type="button"><i class="tier-dot medium"></i><span data-i18n="diffMedium">Sedang</span></button>
-              <button class="diff-pill" data-diff="hard" type="button"><i class="tier-dot hard"></i><span data-i18n="diffHard">Sulit</span></button>
-              <button class="diff-pill" data-diff="expert" type="button"><i class="tier-dot expert"></i><span data-i18n="diffExpert">Ahli</span></button>
-              <button class="diff-pill" data-diff="impossible" type="button"><i class="tier-dot impossible"></i><span data-i18n="diffImpossible">Mustahil</span></button>
-            </div>
+          <div class="toolbar-right-group">
+            <button id="clearFiltersBtn" class="toolbar-pill toolbar-clear hidden" type="button" data-i18n="clearFilters">Reset</button>
 
-            <div class="pool-actions">
-              <span id="poolCountBadge" class="pool-count mono">0 lagu</span>
-              <button id="toggleFiltersBtn" class="icon-pill-btn filter-collapse-btn" type="button" aria-expanded="false">
-                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
-                <span>Filter</span>
-              </button>
-              <button id="clearFiltersBtn" class="text-btn hidden" type="button" data-i18n="clearFilters">Reset</button>
-              <button id="rerollBtn" class="icon-pill-btn" type="button" title="New song">
-                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
-                <span data-i18n="newSong">Acak Baru</span>
-              </button>
-            </div>
-          </div>
-
-          <!-- Pool Selectors Row (auto-collapsible on mobile & TikTok Tight mode) -->
-          <div id="filterControlsRow" class="filter-controls-row">
-            <select id="regionFilter" class="studio-select" aria-label="Region">
-              <option value="all" data-i18n="regAll">Semua wilayah</option>
-              <option value="indonesia" data-i18n="regIndonesia">Indonesia</option>
-              <option value="global" data-i18n="regGlobal">Global</option>
-              <option value="kpop" data-i18n="regKpop">K-Pop</option>
-            </select>
-
-            <select id="genreFilter" class="studio-select" aria-label="Genre">
-              <option value="all" data-i18n="genreAny">Semua genre</option>
-              <option value="pop" data-i18n="genrePop">Pop</option>
-              <option value="rock" data-i18n="genreRock">Rock</option>
-              <option value="alternative" data-i18n="genreAlternative">Alt &amp; Indie</option>
-              <option value="hiphop" data-i18n="genreHiphop">Rap &amp; Hip-Hop</option>
-              <option value="rnb" data-i18n="genreRnb">R&amp;B &amp; Soul</option>
-              <option value="electronic" data-i18n="genreElectronic">Elektronik</option>
-              <option value="kpop" data-i18n="genreKpop">K-Pop</option>
-            </select>
-
-            <select id="eraFilter" class="studio-select" aria-label="Era">
-              <option value="all" data-i18n="eraAny">Semua era</option>
-              <option value="classic" data-i18n="eraClassic">Klasik (&lt;80an)</option>
-              <option value="1980s" data-i18n="era1980s">1980-an</option>
-              <option value="1990s" data-i18n="era1990s">1990-an</option>
-              <option value="2000s" data-i18n="era2000s">2000-an</option>
-              <option value="2010s" data-i18n="era2010s">2010-an</option>
-              <option value="2020s" data-i18n="era2020s">2020-an</option>
-            </select>
-
-            <select id="artistFilter" class="studio-select" aria-label="Featured Artist">
-              <option value="all" data-i18n="artistAny">Semua artis</option>
-            </select>
-
-            <button id="openCustomArtistBtn" class="btn btn-outline-accent btn-sm" type="button">
+            <button id="openCustomArtistBtn" class="toolbar-pill toolbar-accent" type="button">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
               <span data-i18n="artistCustomBtn">Artis Bebas...</span>
+            </button>
+
+            <button id="rerollBtn" class="toolbar-pill" type="button" title="New song">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+              <span data-i18n="newSong">Acak Baru</span>
             </button>
           </div>
         </div>
@@ -516,16 +460,16 @@
           </div>
         </div>
 
-        <!-- Main Tactile Acoustic Console Card -->
+        <!-- MAIN FLOATING LIQUID GLASS ACOUSTIC CONSOLE -->
         <div id="gameConsole" class="console-card game-console">
-          <!-- Synchronized Audio-Preload & 3-2-1 Countdown Overlay (Online / AI VS) -->
+          <!-- Synchronized Audio-Preload & 3-2-1 Countdown Overlay -->
           <div id="vsOverlay" class="vs-overlay hidden">
             <span id="vsOverlayTag" class="mono-tag">ROUND 1 / 5</span>
             <div id="vsOverlayBig" class="vs-overlay-big mono">3</div>
             <p id="vsOverlaySub" class="vs-overlay-sub">Menyelaraskan audio semua pemain...</p>
           </div>
 
-          <!-- LIVE VERSUS HEAD-TO-HEAD DUEL BAR (Online 1v1 & AI Duel) -->
+          <!-- LIVE VERSUS HEAD-TO-HEAD DUEL BAR -->
           <div id="vsDuelBar" class="vs-duel-bar hidden">
             <div class="duel-side duel-left">
               <span id="duelMeAvatar" class="duel-avatar">🎧</span>
@@ -553,7 +497,7 @@
             </div>
           </div>
 
-          <!-- LIVE ONLINE MULTI-PLAYER ROSTER STRIP (3–16 Player Room) -->
+          <!-- LIVE ONLINE MULTI-PLAYER ROSTER STRIP -->
           <div id="vsRosterWrap" class="vs-roster-wrap hidden">
             <div class="vs-roster-top">
               <span id="vsRoomTimerPill" class="vs-clock-pill mono">30s</span>
@@ -562,13 +506,12 @@
             <div id="vsRosterStrip" class="vs-roster-strip"></div>
           </div>
 
-          <!-- Sudden Death / Synced Buzz Alert Bar (for 1v1 too) -->
           <div id="vsAlertStrip" class="vs-alert-strip hidden"></div>
 
-          <!-- Console HUD Header -->
+          <!-- Minimal Glass Console HUD -->
           <div class="hud-bar">
             <div class="hud-left">
-              <span id="hudModePill" class="hud-pill">UNLIMITED</span>
+              <span id="hudModePill" class="hud-pill">BEBAS</span>
               <span id="hudTierPill" class="hud-tier-pill">
                 <i id="hudTierDot" class="tier-dot medium"></i>
                 <span id="hudTierText">Sedang</span>
@@ -593,25 +536,24 @@
             </div>
           </div>
 
-          <!-- Centerpiece: Tactile Turntable Play Button + Live Radial Spectrum Visualizer -->
+          <!-- Centerpiece: Liquid Glass Magnetic Sonic Disc + 120Hz+ Harmonic Canvas -->
           <div id="stageCenter" class="stage-center">
             <h1 id="stageHeadline" class="stage-headline" data-i18n="brandTagline">Tebak lagu mulai dari 0,1 detik.</h1>
 
             <div class="disc-stage">
-              <canvas id="radialCanvas" class="radial-canvas" width="280" height="280" aria-hidden="true"></canvas>
-              <span id="discShockwave" class="disc-shockwave" aria-hidden="true"></span>
+              <canvas id="radialCanvas" class="radial-canvas" width="300" height="300" aria-hidden="true"></canvas>
 
               <button id="playDiscBtn" class="play-disc" type="button" aria-label="Play audio clue">
-                <span class="disc-grooves" aria-hidden="true"></span>
+                <span class="disc-ring-sheen" aria-hidden="true"></span>
                 <span class="disc-core">
-                  <svg id="playIconSvg" class="disc-icon" viewBox="0 0 24 24" width="32" height="32" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>
-                  <svg id="stopIconSvg" class="disc-icon hidden" viewBox="0 0 24 24" width="28" height="28" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2.5"/></svg>
+                  <svg id="playIconSvg" class="disc-icon" viewBox="0 0 24 24" width="34" height="34" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>
+                  <svg id="stopIconSvg" class="disc-icon hidden" viewBox="0 0 24 24" width="28" height="28" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="3"/></svg>
                   <span id="discSpinner" class="disc-spinner hidden" aria-hidden="true"></span>
                 </span>
-                <span id="discDurationTag" class="disc-duration mono">0.1s</span>
+                <span id="discDurationTag" class="disc-duration mono">0,1d</span>
               </button>
 
-              <!-- Revealed Album Artwork + Spinning Vinyl Sleeve -->
+              <!-- Revealed Album Artwork + Glossy Spinning Vinyl (3D Tilt!) -->
               <div id="revealArtworkWrap" class="reveal-artwork-wrap hidden">
                 <div class="vinyl-disc" aria-hidden="true">
                   <span class="vinyl-label"></span>
@@ -621,24 +563,20 @@
             </div>
 
             <div id="statusReadout" class="status-readout">
-              <span id="statusStageBadge" class="stage-badge mono">0.1s · Insting</span>
+              <span id="statusStageBadge" class="stage-badge mono">0,1d · Insting</span>
               <span id="statusTimer" class="timer-mono mono">0.00s / 0.10s</span>
             </div>
           </div>
 
-          <!-- Proportional 5-Stage Waveform Timeline -->
+          <!-- Hardware-Accelerated High-DPI Canvas Waveform Timeline (Zero DOM Thrashing!) -->
           <div id="timelineWrap" class="timeline-wrap">
             <div id="waveformTrack" class="waveform-track" role="progressbar" aria-valuemin="0" aria-valuemax="15" aria-valuenow="0.1">
-              <div id="unlockedMask" class="unlocked-mask"></div>
-              <div id="waveformBars" class="waveform-bars"></div>
-              <div id="lockedVeil" class="locked-veil"></div>
-              <div id="playheadCursor" class="playhead-cursor"></div>
-              <div id="stageTicks" class="stage-ticks"></div>
+              <canvas id="waveformCanvas" class="waveform-canvas"></canvas>
             </div>
             <div id="stageAxis" class="stage-axis"></div>
           </div>
 
-          <!-- Playback Mini Controls Bar -->
+          <!-- Sleek Glass Playback Controls Strip -->
           <div id="playbackStrip" class="playback-strip">
             <button id="replayBtn" class="mini-ctrl-btn" type="button" title="Replay (R)">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
@@ -663,10 +601,10 @@
           <!-- Guess History Trail -->
           <div id="guessTrail" class="guess-trail" aria-live="polite"></div>
 
-          <!-- Online Waiting Lock Banner (Shown when you solved/failed early while opponent finishes) -->
+          <!-- Online Waiting Lock Banner -->
           <div id="vsWaitingBanner" class="vs-waiting-banner hidden"></div>
 
-          <!-- Active Guessing Input Area -->
+          <!-- Frosted Search & Action Area -->
           <div id="guessArea" class="guess-area">
             <div class="search-wrap">
               <div class="search-input-box">
@@ -707,8 +645,6 @@
             </div>
 
             <div id="revealAttemptsBar" class="reveal-attempts-bar"></div>
-
-            <!-- Online / AI Round Results Strip -->
             <div id="vsRoundStandings" class="vs-round-standings hidden"></div>
 
             <div class="reveal-track-info">
@@ -730,7 +666,6 @@
               <span id="fpTimeLabel" class="fp-time mono">0:00 / 0:30</span>
             </div>
 
-            <!-- Primary Post-Round Actions -->
             <div class="reveal-actions">
               <button id="nextSongBtn" class="btn btn-primary btn-lg" type="button">
                 <span id="nextSongBtnText" data-i18n="nextSong">Lagu berikutnya</span>
@@ -760,7 +695,7 @@
             </div>
           </div>
 
-          <!-- Live Online Reaction Bar (Anchored cleanly at bottom of console in Online / AI VS) -->
+          <!-- Live Online Reaction Bar -->
           <div id="vsReactionBar" class="vs-reaction-bar hidden">
             <button type="button" class="react-btn" data-react="🔥">🔥</button>
             <button type="button" class="react-btn" data-react="⚡">⚡</button>
@@ -776,6 +711,87 @@
     <footer class="app-footer">
       <span data-i18n="footerNote">Cuplikan audio &amp; sampul album dari Apple Music. Room online real-time ditenagai WebRTC P2P.</span>
     </footer>
+  </div>
+
+  <!-- ============ FROSTED GLASS MODAL: FILTER & CURATED QUICK MIXES ============ -->
+  <div id="filterModal" class="modal-backdrop hidden" aria-hidden="true">
+    <div class="modal-dialog filter-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="filterModalHeading">
+      <div class="modal-header">
+        <div>
+          <h2 id="filterModalHeading">Filter &amp; Quick Mix</h2>
+          <span id="filterModalCount" class="modal-sub-count mono">494 lagu</span>
+        </div>
+        <button class="icon-btn close-modal" data-close="filterModal" type="button" aria-label="Close">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="filter-sheet-group">
+          <h3 class="section-mini-title">Quick Mixes</h3>
+          <div id="quickMixRow" class="quick-mix-grid" role="group" aria-label="Curated quick mixes">
+            <button type="button" class="mix-chip" data-mix="indo2000s" data-i18n="mixIndo2000s">Nostalgia Indo 2000an</button>
+            <button type="button" class="mix-chip" data-mix="indoIndie" data-i18n="mixIndoIndie">Indie &amp; Galau Indo</button>
+            <button type="button" class="mix-chip" data-mix="iconic01" data-i18n="mixIconic01">Intro Ikonik 0,1d</button>
+            <button type="button" class="mix-chip" data-mix="kpop" data-i18n="mixKpop">Hits K-Pop</button>
+            <button type="button" class="mix-chip" data-mix="classicRock" data-i18n="mixClassicRock">Rock Klasik &amp; 80an</button>
+            <button type="button" class="mix-chip" data-mix="viral2020s" data-i18n="mixViral2020s">Hits 2020-an</button>
+          </div>
+        </div>
+
+        <div class="filter-sheet-group">
+          <h3 class="section-mini-title">Difficulty</h3>
+          <div class="diff-row" role="group" aria-label="Difficulty">
+            <button class="diff-pill active" data-diff="all" type="button" data-i18n="diffAny">Semua level</button>
+            <button class="diff-pill" data-diff="easy" type="button"><i class="tier-dot easy"></i><span data-i18n="diffEasy">Mudah</span></button>
+            <button class="diff-pill" data-diff="medium" type="button"><i class="tier-dot medium"></i><span data-i18n="diffMedium">Sedang</span></button>
+            <button class="diff-pill" data-diff="hard" type="button"><i class="tier-dot hard"></i><span data-i18n="diffHard">Sulit</span></button>
+            <button class="diff-pill" data-diff="expert" type="button"><i class="tier-dot expert"></i><span data-i18n="diffExpert">Ahli</span></button>
+            <button class="diff-pill" data-diff="impossible" type="button"><i class="tier-dot impossible"></i><span data-i18n="diffImpossible">Mustahil</span></button>
+          </div>
+        </div>
+
+        <div class="filter-sheet-group">
+          <h3 class="section-mini-title">Catalog Filters</h3>
+          <div class="filter-selects-grid">
+            <select id="regionFilter" class="studio-select" aria-label="Region">
+              <option value="all" data-i18n="regAll">Semua wilayah</option>
+              <option value="indonesia" data-i18n="regIndonesia">Indonesia</option>
+              <option value="global" data-i18n="regGlobal">Global</option>
+              <option value="kpop" data-i18n="regKpop">K-Pop</option>
+            </select>
+
+            <select id="genreFilter" class="studio-select" aria-label="Genre">
+              <option value="all" data-i18n="genreAny">Semua genre</option>
+              <option value="pop" data-i18n="genrePop">Pop</option>
+              <option value="rock" data-i18n="genreRock">Rock</option>
+              <option value="alternative" data-i18n="genreAlternative">Alt &amp; Indie</option>
+              <option value="hiphop" data-i18n="genreHiphop">Rap &amp; Hip-Hop</option>
+              <option value="rnb" data-i18n="genreRnb">R&amp;B &amp; Soul</option>
+              <option value="electronic" data-i18n="genreElectronic">Elektronik</option>
+              <option value="kpop" data-i18n="genreKpop">K-Pop</option>
+            </select>
+
+            <select id="eraFilter" class="studio-select" aria-label="Era">
+              <option value="all" data-i18n="eraAny">Semua era</option>
+              <option value="classic" data-i18n="eraClassic">Klasik (&lt;80an)</option>
+              <option value="1980s" data-i18n="era1980s">1980-an</option>
+              <option value="1990s" data-i18n="era1990s">1990-an</option>
+              <option value="2000s" data-i18n="era2000s">2000-an</option>
+              <option value="2010s" data-i18n="era2010s">2010-an</option>
+              <option value="2020s" data-i18n="era2020s">2020-an</option>
+            </select>
+
+            <select id="artistFilter" class="studio-select" aria-label="Featured Artist">
+              <option value="all" data-i18n="artistAny">Semua artis</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="filter-modal-footer">
+          <button id="modalResetFiltersBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="clearFilters">Reset</button>
+          <button id="applyFilterModalBtn" class="btn btn-primary btn-sm" type="button" data-i18n="close">Selesai</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- ============ SLIDE-OVER DRAWER: UI & AUDIO SETTINGS ============ -->
@@ -822,6 +838,14 @@
               <div class="setting-desc" data-i18n="easySearchDesc">Toleran salah ketik &amp; abaikan label remaster/feat.</div>
             </div>
             <input id="easySearchToggle" class="studio-switch" type="checkbox" checked>
+          </label>
+
+          <label class="toggle-row">
+            <div>
+              <div class="setting-label">Live FPS Monitor</div>
+              <div class="setting-desc">60 / 120 / 144 / 240Hz native refresh rate</div>
+            </div>
+            <input id="fpsToggle" class="studio-switch" type="checkbox">
           </label>
         </div>
 
@@ -908,7 +932,6 @@
         <button class="icon-btn close-modal" data-close="statsModal" type="button" aria-label="Close">&times;</button>
       </div>
       <div class="modal-body">
-        <!-- Rank Banner -->
         <div class="stats-rank-banner">
           <div class="stats-rank-left">
             <span id="stRankIcon" class="stats-rank-icon">◈</span>

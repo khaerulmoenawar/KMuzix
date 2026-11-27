@@ -1,0 +1,451 @@
+// High-Refresh-Rate (60Hz / 120Hz / 144Hz / 240Hz+) Motion, Spring Physics & GPU Canvas Engine
+// Zero DOM layout thrashing inside rAF; frame-independent delta-time physics everywhere.
+
+import { STAGES, timeToProgressPct, stageEndPct } from './scoring.js';
+
+// ============================================================================
+// 1. Frame-Independent Damped Harmonic Spring (Identical feel at 60–360Hz+)
+// ============================================================================
+
+export class Spring {
+  constructor(initial = 0, { stiffness = 320, damping = 28, precision = 0.001 } = {}) {
+    this.value = initial;
+    this.target = initial;
+    this.velocity = 0;
+    this.stiffness = stiffness;
+    this.damping = damping;
+    this.precision = precision;
+  }
+
+  setTarget(val) {
+    this.target = val;
+  }
+
+  snap(val) {
+    this.value = val;
+    this.target = val;
+    this.velocity = 0;
+  }
+
+  step(dtSec) {
+    // Clamp large frame gaps (e.g. tab switch) & sub-step for numerical stability at any Hz
+    const clamped = Math.min(0.05, Math.max(0.001, dtSec));
+    const subSteps = clamped > 0.016 ? 2 : 1;
+    const h = clamped / subSteps;
+
+    for (let i = 0; i < subSteps; i++) {
+      const disp = this.value - this.target;
+      const force = -this.stiffness * disp - this.damping * this.velocity;
+      this.velocity += force * h;
+      this.value += this.velocity * h;
+    }
+
+    if (Math.abs(this.velocity) < this.precision && Math.abs(this.value - this.target) < this.precision) {
+      this.value = this.target;
+      this.velocity = 0;
+      return false;
+    }
+    return true;
+  }
+}
+
+// ============================================================================
+// 2. Spring-Animated Sliding Pill Indicator (for Nav & Segmented Controls)
+// ============================================================================
+
+export class SlidingPill {
+  constructor(container, itemSelector = '.active') {
+    this.container = container;
+    this.itemSelector = itemSelector;
+    this.pill = document.createElement('span');
+    this.pill.className = 'sliding-pill-glider';
+    this.pill.setAttribute('aria-hidden', 'true');
+    container.prepend(this.pill);
+
+    this.xSpring = new Spring(0, { stiffness: 420, damping: 32, precision: 0.05 });
+    this.wSpring = new Spring(0, { stiffness: 420, damping: 32, precision: 0.05 });
+    this.initialized = false;
+  }
+
+  measure(instant = false) {
+    const active = this.container.querySelector(this.itemSelector);
+    if (!active) {
+      this.pill.style.opacity = '0';
+      return;
+    }
+    const cRect = this.container.getBoundingClientRect();
+    const aRect = active.getBoundingClientRect();
+    if (aRect.width === 0) return;
+
+    const targetX = aRect.left - cRect.left - this.container.clientLeft + this.container.scrollLeft;
+    const targetW = aRect.width;
+
+    if (!this.initialized || instant) {
+      this.xSpring.snap(targetX);
+      this.wSpring.snap(targetW);
+      this.initialized = true;
+      this.applyTransform();
+    } else {
+      this.xSpring.setTarget(targetX);
+      this.wSpring.setTarget(targetW);
+    }
+    this.pill.style.opacity = '1';
+  }
+
+  tick(dtSec) {
+    if (!this.initialized) return;
+    const m1 = this.xSpring.step(dtSec);
+    const m2 = this.wSpring.step(dtSec);
+    if (m1 || m2) this.applyTransform();
+  }
+
+  applyTransform() {
+    this.pill.style.transform = `translate3d(${this.xSpring.value.toFixed(2)}px, 0, 0)`;
+    this.pill.style.width = `${Math.max(0, this.wSpring.value).toFixed(2)}px`;
+  }
+}
+
+// ============================================================================
+// 3. Hardware-Accelerated High-DPI Canvas Waveform Renderer (Zero DOM Thrash!)
+// ============================================================================
+
+export class WaveformCanvasRenderer {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d', { alpha: true });
+    this.barCount = 84;
+    this.barSprings = Array.from(
+      { length: this.barCount },
+      () => new Spring(0.28, { stiffness: 210, damping: 20 })
+    );
+    this.unlockedSpring = new Spring(STAGES[0].pctWidth, { stiffness: 280, damping: 28 });
+    this.width = 640;
+    this.height = 60;
+    this.dpr = 1;
+    this.hoverPct = -1;
+    this.dirty = true;
+    this.lastKey = '';
+
+    this.resize();
+  }
+
+  resize() {
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return;
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.width = rect.width;
+    this.height = rect.height;
+    this.canvas.width = Math.round(this.width * this.dpr);
+    this.canvas.height = Math.round(this.height * this.dpr);
+    this.dirty = true;
+  }
+
+  setPeaks(peaks) {
+    if (!peaks || !peaks.length) return;
+    for (let i = 0; i < this.barCount; i++) {
+      const srcIdx = Math.min(peaks.length - 1, Math.floor((i / this.barCount) * peaks.length));
+      this.barSprings[i].setTarget(peaks[srcIdx]);
+    }
+    this.dirty = true;
+  }
+
+  setUnlockedStage(stageIndex, revealed = false) {
+    const pct = revealed ? 100 : stageEndPct(stageIndex);
+    this.unlockedSpring.setTarget(pct);
+    this.dirty = true;
+  }
+
+  render({ dtSec, playheadPct = 0, isPlaying = false, theme = 'dark', style = 'studio', accentRgb = '24, 226, 153', energy = 0 }) {
+    const ctx = this.ctx;
+    if (!ctx || this.width < 10) return;
+
+    let moving = this.unlockedSpring.step(dtSec);
+    for (let i = 0; i < this.barCount; i++) {
+      if (this.barSprings[i].step(dtSec)) moving = true;
+    }
+
+    const stateKey = `${isPlaying ? 1 : 0}|${theme}|${style}|${accentRgb}|${this.hoverPct.toFixed(1)}`;
+    if (!isPlaying && !moving && !this.dirty && stateKey === this.lastKey) {
+      return; // Zero GPU/CPU draw work when completely settled & idle!
+    }
+    this.dirty = false;
+    this.lastKey = stateKey;
+
+    const unlockedPct = this.unlockedSpring.value;
+    const unlockedX = (unlockedPct / 100) * this.width;
+    const playheadX = (playheadPct / 100) * this.width;
+    const isLight = theme === 'light';
+    const isArcade = style === 'arcade';
+
+    ctx.save();
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.clearRect(0, 0, this.width, this.height);
+
+    // Subtle illuminated unlocked runway tint
+    const runwayGrad = ctx.createLinearGradient(0, 0, unlockedX, 0);
+    runwayGrad.addColorStop(0, `rgba(${accentRgb}, ${isLight ? 0.14 : 0.15})`);
+    runwayGrad.addColorStop(1, `rgba(${accentRgb}, ${isLight ? 0.04 : 0.04})`);
+    ctx.fillStyle = runwayGrad;
+    ctx.fillRect(0, 0, unlockedX, this.height);
+
+    // Subtle hover shimmer on unlocked region
+    if (this.hoverPct >= 0 && this.hoverPct <= unlockedPct) {
+      const hx = (this.hoverPct / 100) * this.width;
+      ctx.fillStyle = isLight ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.08)';
+      ctx.fillRect(hx - 1, 4, 2, this.height - 8);
+    }
+
+    // Draw 84 spring-interpolated PCM waveform bars
+    const padX = 8;
+    const usableW = this.width - padX * 2;
+    const slotW = usableW / this.barCount;
+    const barW = Math.max(1.8, slotW * (isArcade ? 0.68 : 0.56));
+    const midY = this.height / 2;
+    const maxBarH = this.height - 16;
+
+    for (let i = 0; i < this.barCount; i++) {
+      const val = Math.max(0.1, Math.min(1, this.barSprings[i].value));
+      const x = padX + i * slotW + (slotW - barW) * 0.5;
+      const pct = ((x + barW * 0.5) / this.width) * 100;
+      const isUnlocked = pct <= unlockedPct;
+      const isPlayed = isPlaying && pct <= playheadPct;
+
+      let liveBoost = 1;
+      if (isPlaying) {
+        const dist = Math.abs(pct - playheadPct);
+        if (dist < 4.5) liveBoost = 1 + (1 - dist / 4.5) * (0.16 + energy * 0.22);
+      }
+
+      const h = Math.max(4, Math.min(maxBarH, val * maxBarH * liveBoost));
+      const y = midY - h * 0.5;
+
+      if (isPlayed) {
+        ctx.fillStyle = `rgba(${accentRgb}, 1)`;
+      } else if (isUnlocked) {
+        ctx.fillStyle = isLight ? 'rgba(15, 23, 42, 0.58)' : 'rgba(241, 245, 249, 0.68)';
+      } else {
+        ctx.fillStyle = isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(241, 245, 249, 0.12)';
+      }
+
+      if (isArcade) {
+        ctx.fillRect(x, y, barW, h);
+      } else {
+        const r = Math.min(barW * 0.5, h * 0.5);
+        ctx.beginPath();
+        ctx.roundRect(x, y, barW, h, r);
+        ctx.fill();
+      }
+    }
+
+    // Soft locked veil mask beyond unlocked boundary
+    if (unlockedX < this.width) {
+      const veilGrad = ctx.createLinearGradient(unlockedX, 0, this.width, 0);
+      if (isLight) {
+        veilGrad.addColorStop(0, 'rgba(241, 245, 249, 0.42)');
+        veilGrad.addColorStop(1, 'rgba(241, 245, 249, 0.78)');
+      } else {
+        veilGrad.addColorStop(0, 'rgba(9, 11, 14, 0.35)');
+        veilGrad.addColorStop(1, 'rgba(9, 11, 14, 0.72)');
+      }
+      ctx.fillStyle = veilGrad;
+      ctx.fillRect(unlockedX, 0, this.width - unlockedX, this.height);
+    }
+
+    // Crisp stage milestone dividers (0.1s | 0.5s | 2s | 8s)
+    let accPct = 0;
+    ctx.fillStyle = isLight ? 'rgba(15, 23, 42, 0.16)' : 'rgba(255, 255, 255, 0.14)';
+    for (let s = 0; s < STAGES.length - 1; s++) {
+      accPct += STAGES[s].pctWidth;
+      const tx = Math.round((accPct / 100) * this.width) + 0.5;
+      ctx.fillRect(tx, 0, 1, this.height);
+    }
+
+    // Glowing unlocked edge hairline
+    if (unlockedPct > 0 && unlockedPct < 100) {
+      ctx.fillStyle = `rgba(${accentRgb}, 0.55)`;
+      ctx.fillRect(unlockedX - 0.75, 4, 1.5, this.height - 8);
+    }
+
+    // Silky Glowing Sub-Pixel Playhead Cursor + Trail (Zero shadowBlur stall!)
+    if (isPlaying && playheadX > 0) {
+      const trailW = Math.min(playheadX, 34);
+      const trailGrad = ctx.createLinearGradient(playheadX - trailW, 0, playheadX, 0);
+      trailGrad.addColorStop(0, `rgba(${accentRgb}, 0)`);
+      trailGrad.addColorStop(1, `rgba(${accentRgb}, 0.34)`);
+      ctx.fillStyle = trailGrad;
+      ctx.fillRect(playheadX - trailW, 0, trailW, this.height);
+
+      ctx.fillStyle = `rgba(${accentRgb}, 0.35)`;
+      ctx.fillRect(playheadX - 3.5, 2, 7, this.height - 4);
+      ctx.fillStyle = isLight ? `rgba(${accentRgb}, 1)` : '#ffffff';
+      ctx.beginPath();
+      ctx.roundRect(playheadX - 1.25, 3, 2.5, this.height - 6, 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+}
+
+// ============================================================================
+// 4. High-DPI Sonic Orb Visualizer (Dual Harmonic Ring + Shockwaves + Arc)
+// ============================================================================
+
+export class SonicOrbRenderer {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d', { alpha: true });
+    this.size = 300;
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.canvas.width = Math.round(this.size * this.dpr);
+    this.canvas.height = Math.round(this.size * this.dpr);
+
+    this.phase = 0;
+    this.energySpring = new Spring(0, { stiffness: 180, damping: 18 });
+    this.ripples = [];
+    this.binLevels = new Float32Array(64);
+  }
+
+  triggerRipple(colorRgb = '24, 226, 153') {
+    this.ripples.push({ r: 58, alpha: 0.75, speed: 175, rgb: colorRgb });
+    this.ripples.push({ r: 54, alpha: 0.42, speed: 120, rgb: colorRgb });
+  }
+
+  render({ dtSec, isPlaying, elapsedSec, targetDur, bins, energy, accentRgb = '24, 226, 153', style = 'studio', theme = 'dark' }) {
+    const ctx = this.ctx;
+    if (!ctx) return;
+
+    this.phase += dtSec * (isPlaying ? 2.6 : 0.85);
+    this.energySpring.setTarget(isPlaying ? energy : 0);
+    this.energySpring.step(dtSec);
+    const e = this.energySpring.value;
+
+    const cx = this.size / 2;
+    const cy = this.size / 2;
+    const isLight = theme === 'light';
+    const isArcade = style === 'arcade';
+
+    ctx.save();
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.clearRect(0, 0, this.size, this.size);
+
+    // Soft inner acoustic aura behind the disc
+    const auraR = 64 + e * 38;
+    const aura = ctx.createRadialGradient(cx, cy, 42, cx, cy, auraR + 34);
+    aura.addColorStop(0, `rgba(${accentRgb}, ${isPlaying ? 0.24 + e * 0.22 : 0.08})`);
+    aura.addColorStop(1, `rgba(${accentRgb}, 0)`);
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(cx, cy, auraR + 34, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Expanding shockwave ripples
+    for (let i = this.ripples.length - 1; i >= 0; i--) {
+      const rp = this.ripples[i];
+      rp.r += rp.speed * dtSec;
+      rp.alpha -= 1.35 * dtSec;
+      if (rp.alpha <= 0.01) {
+        this.ripples.splice(i, 1);
+        continue;
+      }
+      ctx.beginPath();
+      ctx.arc(cx, cy, rp.r, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(${rp.rgb}, ${rp.alpha.toFixed(3)})`;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
+    // Smooth harmonic radial frequency bars (64 silky bars with spring smoothing)
+    const count = 64;
+    const innerR = 72;
+    const smoothK = Math.min(1, dtSec * 18);
+    ctx.lineWidth = isArcade ? 3.2 : 2.2;
+    ctx.lineCap = isArcade ? 'butt' : 'round';
+
+    for (let i = 0; i < count; i++) {
+      let targetMag = 0.07 + Math.sin(this.phase * 1.4 + i * 0.28) * 0.035;
+      if (isPlaying && bins) {
+        const bIdx = Math.floor((i / count) * 42) + 2;
+        const raw = (bins[bIdx] || 0) / 255;
+        targetMag = Math.max(0.09, Math.pow(raw, 1.1));
+      } else if (isPlaying) {
+        targetMag = 0.24 + Math.abs(Math.sin(this.phase * 3.8 + i * 0.5)) * 0.42;
+      }
+
+      this.binLevels[i] += (targetMag - this.binLevels[i]) * smoothK;
+      const mag = this.binLevels[i];
+      const theta = (i / count) * Math.PI * 2 - Math.PI / 2;
+      const len = 5 + mag * (isPlaying ? 46 : 11);
+
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(theta) * innerR, cy + Math.sin(theta) * innerR);
+      ctx.lineTo(cx + Math.cos(theta) * (innerR + len), cy + Math.sin(theta) * (innerR + len));
+      ctx.strokeStyle = `rgba(${accentRgb}, ${(isPlaying ? 0.34 + mag * 0.66 : isLight ? 0.28 : 0.22).toFixed(3)})`;
+      ctx.stroke();
+    }
+
+    // Subtle orbital ring guide
+    ctx.beginPath();
+    ctx.arc(cx, cy, 65, 0, Math.PI * 2);
+    ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.08)' : 'rgba(255, 255, 255, 0.09)';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // Precision sweeping circular clip progress arc (2-pass GPU-fast glow!)
+    if (isPlaying && targetDur > 0) {
+      const frac = Math.min(1, Math.max(0, elapsedSec / targetDur));
+      const startA = -Math.PI / 2;
+      const endA = startA + frac * Math.PI * 2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 65, startA, endA);
+      ctx.strokeStyle = `rgba(${accentRgb}, 0.28)`;
+      ctx.lineWidth = 7.5;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(cx, cy, 65, startA, endA);
+      ctx.strokeStyle = `rgba(${accentRgb}, 1)`;
+      ctx.lineWidth = 3.2;
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+}
+
+// ============================================================================
+// 5. Magnetic Hover Pull & 3D Parallax Artwork Card (Desktop Pointer Only)
+// ============================================================================
+
+export function attachMagneticPull(el, maxOffset = 7) {
+  if (!el || window.matchMedia('(pointer: coarse)').matches || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    return;
+  }
+  el.addEventListener('pointermove', (e) => {
+    const r = el.getBoundingClientRect();
+    const nx = ((e.clientX - r.left) / r.width - 0.5) * 2;
+    const ny = ((e.clientY - r.top) / r.height - 0.5) * 2;
+    el.style.setProperty('--mag-x', `${(nx * maxOffset).toFixed(2)}px`);
+    el.style.setProperty('--mag-y', `${(ny * maxOffset).toFixed(2)}px`);
+  });
+  el.addEventListener('pointerleave', () => {
+    el.style.setProperty('--mag-x', '0px');
+    el.style.setProperty('--mag-y', '0px');
+  });
+}
+
+export function attach3dTilt(el, maxDeg = 10) {
+  if (!el || window.matchMedia('(pointer: coarse)').matches || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    return;
+  }
+  el.addEventListener('pointermove', (e) => {
+    const r = el.getBoundingClientRect();
+    const nx = ((e.clientX - r.left) / r.width - 0.5) * 2;
+    const ny = ((e.clientY - r.top) / r.height - 0.5) * 2;
+    el.style.transform = `perspective(700px) rotateY(${(nx * maxDeg).toFixed(2)}deg) rotateX(${(-ny * maxDeg).toFixed(2)}deg) scale3d(1.03, 1.03, 1)`;
+  });
+  el.addEventListener('pointerleave', () => {
+    el.style.transform = '';
+  });
+}

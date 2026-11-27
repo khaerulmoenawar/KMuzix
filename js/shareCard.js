@@ -20,36 +20,36 @@ export function downloadShareCard({
   canvas.height = H;
   const ctx = canvas.getContext('2d');
 
-  // Deep warm studio obsidian backdrop
+  // Deep Obsidian Ink backdrop (SongPulse 3.0 palette)
   const bg = ctx.createLinearGradient(0, 0, 0, H);
-  bg.addColorStop(0, '#191714');
-  bg.addColorStop(0.55, '#121110');
-  bg.addColorStop(1, '#0c0b0a');
+  bg.addColorStop(0, '#0c1118');
+  bg.addColorStop(0.55, '#080b10');
+  bg.addColorStop(1, '#05070b');
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
 
-  // Subtle volumetric overhead spotlight
-  const spotColor = won ? 'rgba(245, 166, 35, 0.22)' : 'rgba(229, 83, 75, 0.18)';
+  // Subtle volumetric liquid spotlight
+  const spotColor = won ? 'rgba(24, 226, 153, 0.22)' : 'rgba(251, 113, 133, 0.2)';
   const spot = ctx.createRadialGradient(W / 2, 160, 20, W / 2, 420, 680);
   spot.addColorStop(0, spotColor);
   spot.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = spot;
   ctx.fillRect(0, 0, W, H);
 
-  // Elevated console frame
+  // Frosted console frame
   const rx = 86;
   const ry = 120;
   const rw = W - rx * 2;
   const rh = H - 240;
-  roundRect(ctx, rx, ry, rw, rh, 44);
-  ctx.fillStyle = 'rgba(29, 27, 25, 0.94)';
+  roundRect(ctx, rx, ry, rw, rh, 48);
+  ctx.fillStyle = 'rgba(17, 22, 30, 0.92)';
   ctx.fill();
   ctx.lineWidth = 2;
-  ctx.strokeStyle = 'rgba(255, 248, 236, 0.1)';
+  ctx.strokeStyle = 'rgba(241, 245, 249, 0.12)';
   ctx.stroke();
 
   // Brand header
-  ctx.fillStyle = '#f5a623';
+  ctx.fillStyle = '#18e299';
   ctx.font = '700 30px "JetBrains Mono", monospace';
   ctx.textAlign = 'center';
   ctx.fillText(`SONGPULSE · ${modeLabel.toUpperCase()}`, W / 2, 224);

@@ -21,6 +21,7 @@ export const DEFAULT_SETTINGS = {
   volume: 0.82,
   sfx: true,
   easySearch: true,
+  showFps: false,
   enabledStages: [true, true, true, true, true],
 };
 
