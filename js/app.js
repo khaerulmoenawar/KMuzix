@@ -64,8 +64,8 @@ const profile = loadProfile();
 const t = createTranslator(() => settings.lang);
 
 const PARTY_COLORS = [
-  '#18e299', '#38bdf8', '#fb7185', '#facc15',
-  '#f97316', '#ec4899', '#a3e635', '#2dd4bf',
+  '#fa2d55', '#38bdf8', '#22c55e', '#facc15',
+  '#f97316', '#ff6b9d', '#a3e635', '#2dd4bf',
 ];
 
 const QUICK_MIXES = {
@@ -542,10 +542,10 @@ function formatClock(sec) {
 
 function getActiveAccentRgb() {
   if (state.roundStatus === 'won') {
-    return state.wonStageIndex === 0 ? '250, 204, 21' : '24, 226, 153';
+    return state.wonStageIndex === 0 ? '250, 204, 21' : '34, 197, 94';
   }
-  if (state.roundStatus === 'lost') return '251, 113, 133';
-  return settings.theme === 'light' ? '5, 150, 105' : '24, 226, 153';
+  if (state.roundStatus === 'lost') return '239, 68, 68';
+  return settings.theme === 'light' ? '250, 35, 59' : '250, 45, 85';
 }
 
 function setSpotlightTint(rgb) {
@@ -625,7 +625,7 @@ function extractDominantColor(imgEl) {
       return `${Math.round(r / count)}, ${Math.round(g / count)}, ${Math.round(b / count)}`;
     }
   } catch {}
-  return '24, 226, 153';
+  return '250, 45, 85';
 }
 
 // ============================================================================
@@ -645,7 +645,7 @@ function launchConfetti(intense = false) {
   const w = window.innerWidth;
   const h = window.innerHeight;
   const count = intense ? 96 : 48;
-  const palette = ['#18e299', '#38bdf8', '#facc15', '#f1f5f9', '#fb7185'];
+  const palette = ['#fa2d55', '#ff6b8b', '#ffffff', '#facc15', '#34d399'];
 
   for (let i = 0; i < count; i++) {
     const angle = -Math.PI / 2 + (Math.random() - 0.5) * 1.45;
@@ -1218,8 +1218,8 @@ function beginRound(track, { autoPlay = false, resetAttempts = true } = {}) {
 
   const isVs = state.mode === 'online_vs' || state.mode === 'ai_vs';
 
-  setSpotlightTint('24, 226, 153');
-  setArtworkWash('24, 226, 153', 0);
+  setSpotlightTint('250, 45, 85');
+  setArtworkWash('250, 45, 85', 0);
   dom.gameConsole.classList.remove('win-flash', 'instant-flash', 'shake');
   dom.stageHeadline.classList.toggle('hidden', isVs);
   dom.statusReadout.classList.remove('hidden');

@@ -1,53 +1,53 @@
 /* ==========================================================================
-   SongPulse 3.0 — Liquid Glass Obsidian & Electric Mint Design System
+   SongPulse 3.0 — Liquid Glass Obsidian & Apple Music Pink Design System
    120Hz/240Hz GPU-Composited Fluid Motion · Frosted Acrylic · Zero Clutter
    ========================================================================== */
 
 :root {
-  /* Deep Obsidian Ink & Frosted Acrylic Glass (Dark — Default) */
-  --bg: hsl(216, 30%, 4.5%);
-  --bg-deep: hsla(218, 28%, 7%, 0.72);
-  --glass: hsla(218, 24%, 11%, 0.62);
-  --glass-strong: hsla(218, 24%, 13%, 0.84);
-  --surface: hsla(218, 22%, 14%, 0.68);
-  --surface-2: hsla(218, 20%, 19%, 0.64);
-  --surface-3: hsla(218, 18%, 24%, 0.74);
+  /* Deep Obsidian Charcoal & Frosted Acrylic Glass (Dark — Default) */
+  --bg: hsl(240, 12%, 4.5%);
+  --bg-deep: hsla(240, 10%, 7%, 0.74);
+  --glass: hsla(240, 10%, 11%, 0.66);
+  --glass-strong: hsla(240, 10%, 13%, 0.86);
+  --surface: hsla(240, 9%, 14.5%, 0.7);
+  --surface-2: hsla(240, 8%, 19.5%, 0.66);
+  --surface-3: hsla(240, 8%, 24.5%, 0.76);
 
-  --border: hsla(210, 40%, 96%, 0.085);
-  --border-strong: hsla(210, 40%, 96%, 0.16);
-  --specular: hsla(210, 60%, 98%, 0.13);
+  --border: hsla(0, 0%, 100%, 0.085);
+  --border-strong: hsla(0, 0%, 100%, 0.16);
+  --specular: hsla(0, 0%, 100%, 0.13);
 
-  --text: hsl(210, 36%, 97%);
-  --text-2: hsl(214, 16%, 68%);
-  --text-3: hsl(215, 12%, 47%);
+  --text: hsl(0, 0%, 98%);
+  --text-2: hsl(240, 6%, 68%);
+  --text-3: hsl(240, 5%, 48%);
 
-  /* Electric Acoustic Mint & Studio Signal Semantics */
-  --accent: hsl(158, 82%, 49%);
-  --accent-rgb: 24, 226, 153;
-  --accent-dim: hsla(158, 82%, 49%, 0.14);
-  --accent-strong: hsl(158, 86%, 54%);
-  --accent-ink: hsl(165, 65%, 6%);
+  /* Signature Apple Music Pink (#FA2D55) & Semantic Signals */
+  --accent: hsl(348, 95%, 58%);
+  --accent-rgb: 250, 45, 85;
+  --accent-dim: hsla(348, 95%, 58%, 0.15);
+  --accent-strong: hsl(348, 100%, 64%);
+  --accent-ink: hsl(0, 0%, 100%);
 
-  --emerald: hsl(158, 82%, 49%);
-  --emerald-dim: hsla(158, 82%, 49%, 0.14);
+  --emerald: hsl(152, 76%, 46%);
+  --emerald-dim: hsla(152, 76%, 46%, 0.14);
   --gold: hsl(43, 96%, 56%);
   --gold-dim: hsla(43, 96%, 56%, 0.16);
-  --coral: hsl(352, 86%, 62%);
-  --coral-dim: hsla(352, 86%, 62%, 0.15);
+  --coral: hsl(4, 86%, 58%);
+  --coral-dim: hsla(4, 86%, 58%, 0.15);
   --copper: hsl(28, 94%, 60%);
   --copper-dim: hsla(28, 94%, 60%, 0.15);
 
   /* Tier indicator dots */
-  --tier-easy: hsl(158, 82%, 50%);
+  --tier-easy: hsl(152, 76%, 48%);
   --tier-medium: hsl(196, 90%, 56%);
   --tier-hard: hsl(38, 94%, 56%);
-  --tier-expert: hsl(12, 88%, 58%);
-  --tier-impossible: hsl(346, 86%, 58%);
+  --tier-expert: hsl(14, 88%, 58%);
+  --tier-impossible: hsl(348, 95%, 58%);
 
   /* Dynamic reactive backdrop variables */
-  --spot-rgb: 24, 226, 153;
+  --spot-rgb: 250, 45, 85;
   --spot-energy: 0;
-  --wash-rgb: 24, 226, 153;
+  --wash-rgb: 250, 45, 85;
   --wash-opacity: 0;
 
   /* Architectural Geometry */
@@ -71,37 +71,37 @@
   --font-mono: 'JetBrains Mono', ui-monospace, monospace;
 }
 
-/* Ceramic Daylight Theme (Ultra-Crisp Architectural Light Glass) */
+/* Alabaster Pearl Light Theme (Apple Music Light Mode) */
 html[data-theme="light"] {
-  --bg: hsl(214, 32%, 95%);
-  --bg-deep: hsla(214, 28%, 90%, 0.72);
-  --glass: hsla(0, 0%, 100%, 0.72);
-  --glass-strong: hsla(0, 0%, 100%, 0.92);
-  --surface: hsla(214, 30%, 98%, 0.85);
-  --surface-2: hsla(214, 24%, 92%, 0.82);
-  --surface-3: hsla(214, 22%, 87%, 0.9);
+  --bg: hsl(345, 22%, 96%);
+  --bg-deep: hsla(345, 16%, 90%, 0.74);
+  --glass: hsla(0, 0%, 100%, 0.76);
+  --glass-strong: hsla(0, 0%, 100%, 0.94);
+  --surface: hsla(0, 0%, 100%, 0.88);
+  --surface-2: hsla(345, 14%, 93%, 0.84);
+  --surface-3: hsla(345, 12%, 88%, 0.92);
 
-  --border: hsla(218, 28%, 14%, 0.085);
-  --border-strong: hsla(218, 28%, 14%, 0.16);
+  --border: hsla(240, 12%, 14%, 0.085);
+  --border-strong: hsla(240, 12%, 14%, 0.16);
   --specular: hsla(0, 0%, 100%, 0.92);
 
-  --text: hsl(218, 30%, 10%);
-  --text-2: hsl(218, 14%, 40%);
-  --text-3: hsl(218, 10%, 56%);
+  --text: hsl(240, 16%, 10%);
+  --text-2: hsl(240, 8%, 40%);
+  --text-3: hsl(240, 6%, 56%);
 
-  --accent: hsl(160, 84%, 36%);
-  --accent-rgb: 15, 169, 114;
-  --accent-dim: hsla(160, 84%, 36%, 0.12);
-  --accent-strong: hsl(160, 86%, 32%);
+  --accent: hsl(353, 96%, 56%);
+  --accent-rgb: 250, 35, 59;
+  --accent-dim: hsla(353, 96%, 56%, 0.11);
+  --accent-strong: hsl(347, 77%, 50%);
   --accent-ink: hsl(0, 0%, 100%);
 
-  --emerald: hsl(160, 84%, 34%);
-  --emerald-dim: hsla(160, 84%, 34%, 0.12);
-  --coral: hsl(350, 78%, 50%);
-  --coral-dim: hsla(350, 78%, 50%, 0.12);
+  --emerald: hsl(154, 78%, 36%);
+  --emerald-dim: hsla(154, 78%, 36%, 0.12);
+  --coral: hsl(4, 82%, 48%);
+  --coral-dim: hsla(4, 82%, 48%, 0.12);
 
-  --shadow-glass: 0 26px 70px rgba(15, 23, 42, 0.09), 0 3px 12px rgba(15, 23, 42, 0.05);
-  --shadow-pop: 0 20px 52px rgba(15, 23, 42, 0.16);
+  --shadow-glass: 0 26px 70px rgba(20, 10, 16, 0.09), 0 3px 12px rgba(20, 10, 16, 0.05);
+  --shadow-pop: 0 20px 52px rgba(20, 10, 16, 0.16);
 }
 
 /* ==========================================================================
@@ -187,10 +187,10 @@ a:focus-visible {
   max-height: 960px;
   background: radial-gradient(
     circle,
-    rgba(20, 184, 166, 0.24) 0%,
-    rgba(20, 184, 166, 0.11) 34%,
-    rgba(20, 184, 166, 0.03) 58%,
-    rgba(20, 184, 166, 0) 74%
+    rgba(250, 45, 85, 0.22) 0%,
+    rgba(250, 45, 85, 0.09) 34%,
+    rgba(250, 45, 85, 0.025) 58%,
+    rgba(250, 45, 85, 0) 74%
   );
   animation: orbFloatA 22s ease-in-out infinite alternate;
 }
@@ -204,10 +204,10 @@ a:focus-visible {
   max-height: 920px;
   background: radial-gradient(
     circle,
-    rgba(14, 165, 233, 0.22) 0%,
-    rgba(14, 165, 233, 0.09) 34%,
-    rgba(14, 165, 233, 0.025) 58%,
-    rgba(14, 165, 233, 0) 74%
+    rgba(255, 94, 126, 0.17) 0%,
+    rgba(255, 94, 126, 0.07) 34%,
+    rgba(255, 94, 126, 0.02) 58%,
+    rgba(255, 94, 126, 0) 74%
   );
   animation: orbFloatB 27s ease-in-out infinite alternate;
 }
@@ -579,7 +579,7 @@ html[data-layout="tight"] .play-disc {
 
 .context-banner.accent {
   background: var(--accent-dim);
-  border-color: hsla(158, 82%, 49%, 0.35);
+  border-color: rgba(var(--accent-rgb), 0.36);
 }
 
 .banner-close {
@@ -650,7 +650,7 @@ html[data-layout="tight"] .play-disc {
 
 .toolbar-filter-trigger.has-filters {
   background: var(--accent-dim);
-  border-color: hsla(158, 82%, 49%, 0.42);
+  border-color: rgba(var(--accent-rgb), 0.42);
   color: var(--accent);
 }
 
@@ -664,12 +664,12 @@ html[data-layout="tight"] .play-disc {
 
 .toolbar-accent {
   background: var(--accent-dim);
-  border-color: hsla(158, 82%, 49%, 0.3);
+  border-color: rgba(var(--accent-rgb), 0.32);
   color: var(--accent);
 }
 
 .toolbar-accent:hover {
-  background: hsla(158, 82%, 49%, 0.22);
+  background: rgba(var(--accent-rgb), 0.22);
   color: var(--accent);
 }
 
@@ -1005,11 +1005,11 @@ html[data-theme="light"] .play-disc {
 
 .play-disc:hover {
   transform: translate3d(var(--mag-x), var(--mag-y), 0) scale3d(1.06, 1.06, 1);
-  border-color: hsla(158, 82%, 49%, 0.55);
+  border-color: rgba(var(--accent-rgb), 0.58);
   box-shadow:
     0 22px 52px rgba(0, 0, 0, 0.52),
     0 0 0 8px var(--accent-dim),
-    inset 0 2px 5px hsla(210, 60%, 98%, 0.24);
+    inset 0 2px 5px hsla(0, 0%, 100%, 0.24);
 }
 
 .play-disc:active {
@@ -1032,7 +1032,7 @@ html[data-theme="light"] .play-disc {
   border-radius: 50%;
   background: var(--accent);
   color: var(--accent-ink);
-  box-shadow: 0 8px 24px hsla(158, 82%, 49%, 0.36);
+  box-shadow: 0 8px 26px rgba(var(--accent-rgb), 0.42);
   transition: transform 0.24s var(--ease-bounce);
 }
 
@@ -1066,7 +1066,7 @@ html[data-theme="light"] .play-disc {
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  border: 2.5px solid rgba(6, 19, 14, 0.22);
+  border: 2.5px solid rgba(255, 255, 255, 0.28);
   border-top-color: var(--accent-ink);
   animation: spin 0.65s linear infinite;
 }
@@ -1258,8 +1258,8 @@ html[data-theme="light"] .play-disc {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--emerald);
-  box-shadow: 0 0 8px hsla(158, 82%, 49%, 0.65);
+  background: var(--accent);
+  box-shadow: 0 0 8px rgba(var(--accent-rgb), 0.7);
 }
 
 .mini-ctrl-btn.mode-start .cue-indicator {
@@ -1607,12 +1607,12 @@ html[data-theme="light"] .btn:disabled {
 .btn-primary {
   background: var(--accent);
   color: var(--accent-ink);
-  box-shadow: 0 10px 28px hsla(158, 82%, 49%, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+  box-shadow: 0 10px 28px rgba(var(--accent-rgb), 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
 
 .btn-primary:not(:disabled):hover {
   background: var(--accent-strong);
-  box-shadow: 0 14px 34px hsla(158, 82%, 49%, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.42);
+  box-shadow: 0 14px 34px rgba(var(--accent-rgb), 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.36);
 }
 
 .btn-secondary {
@@ -2216,7 +2216,7 @@ html[data-theme="light"] .btn:disabled {
 .vs-roster-strip { display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: none; }
 .vs-roster-strip::-webkit-scrollbar { display: none; }
 .roster-chip { flex-shrink: 0; display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: var(--radius-pill); background: var(--surface); border: 1px solid var(--border); font-size: 0.76rem; }
-.roster-chip.me { border-color: hsla(158, 82%, 49%, 0.45); }
+.roster-chip.me { border-color: rgba(var(--accent-rgb), 0.48); }
 .roster-chip.solved { background: var(--emerald-dim); border-color: var(--emerald); }
 .roster-chip.eliminated { opacity: 0.42; text-decoration: line-through; }
 .roster-chip strong { font-family: var(--font-mono); color: var(--accent); }
@@ -2354,7 +2354,7 @@ html[data-theme="light"] .btn:disabled {
 }
 
 .mix-chip:hover { color: var(--text); border-color: var(--border-strong); background: var(--surface-2); transform: translate3d(0, -1px, 0); }
-.mix-chip.active { background: var(--accent-dim); border-color: hsla(158, 82%, 49%, 0.45); color: var(--accent); }
+.mix-chip.active { background: var(--accent-dim); border-color: rgba(var(--accent-rgb), 0.46); color: var(--accent); }
 
 .diff-row {
   display: flex;
@@ -2412,7 +2412,7 @@ html[data-theme="light"] .btn:disabled {
 
 .stage-toggles-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
 .stage-chip-toggle { padding: 9px 4px; border-radius: var(--radius-md); background: var(--bg-deep); border: 1px solid var(--border); font-family: var(--font-mono); font-size: 0.78rem; font-weight: 700; color: var(--text-3); transition: all 0.18s; }
-.stage-chip-toggle.on { background: var(--accent-dim); border-color: hsla(158, 82%, 49%, 0.45); color: var(--accent); }
+.stage-chip-toggle.on { background: var(--accent-dim); border-color: rgba(var(--accent-rgb), 0.46); color: var(--accent); }
 
 .modal-desc { margin: 0; font-size: 0.9rem; color: var(--text-2); }
 .custom-artist-form { display: flex; gap: 8px; }

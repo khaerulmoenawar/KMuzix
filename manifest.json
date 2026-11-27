@@ -4,7 +4,7 @@
   "description": "Progressive 0.1s music quiz with Online 1v1 Versus, Party Rooms, Daily 5, Survival & Custom Any Artist.",
   "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#131211",
-  "theme_color": "#131211",
+  "background_color": "#0a0a0d",
+  "theme_color": "#0a0a0d",
   "orientation": "portrait-primary"
 }

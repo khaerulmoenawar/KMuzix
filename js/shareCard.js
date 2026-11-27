@@ -20,16 +20,16 @@ export function downloadShareCard({
   canvas.height = H;
   const ctx = canvas.getContext('2d');
 
-  // Deep Obsidian Ink backdrop (SongPulse 3.0 palette)
+  // Deep Obsidian Charcoal backdrop (SongPulse 3.0 Apple Music Pink palette)
   const bg = ctx.createLinearGradient(0, 0, 0, H);
-  bg.addColorStop(0, '#0c1118');
-  bg.addColorStop(0.55, '#080b10');
-  bg.addColorStop(1, '#05070b');
+  bg.addColorStop(0, '#130c10');
+  bg.addColorStop(0.55, '#0a0a0d');
+  bg.addColorStop(1, '#060608');
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
 
   // Subtle volumetric liquid spotlight
-  const spotColor = won ? 'rgba(24, 226, 153, 0.22)' : 'rgba(251, 113, 133, 0.2)';
+  const spotColor = won ? 'rgba(250, 45, 85, 0.24)' : 'rgba(239, 68, 68, 0.2)';
   const spot = ctx.createRadialGradient(W / 2, 160, 20, W / 2, 420, 680);
   spot.addColorStop(0, spotColor);
   spot.addColorStop(1, 'rgba(0,0,0,0)');
@@ -42,14 +42,14 @@ export function downloadShareCard({
   const rw = W - rx * 2;
   const rh = H - 240;
   roundRect(ctx, rx, ry, rw, rh, 48);
-  ctx.fillStyle = 'rgba(17, 22, 30, 0.92)';
+  ctx.fillStyle = 'rgba(20, 20, 25, 0.92)';
   ctx.fill();
   ctx.lineWidth = 2;
-  ctx.strokeStyle = 'rgba(241, 245, 249, 0.12)';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
   ctx.stroke();
 
   // Brand header
-  ctx.fillStyle = '#18e299';
+  ctx.fillStyle = '#fa2d55';
   ctx.font = '700 30px "JetBrains Mono", monospace';
   ctx.textAlign = 'center';
   ctx.fillText(`SONGPULSE · ${modeLabel.toUpperCase()}`, W / 2, 224);

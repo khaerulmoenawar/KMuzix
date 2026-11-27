@@ -132,11 +132,15 @@ export class WaveformCanvasRenderer {
   resize() {
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width < 10 || rect.height < 10) return;
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const nextW = Math.round(rect.width * dpr);
+    const nextH = Math.round(rect.height * dpr);
+    if (this.canvas.width === nextW && this.canvas.height === nextH) return;
+    this.dpr = dpr;
     this.width = rect.width;
     this.height = rect.height;
-    this.canvas.width = Math.round(this.width * this.dpr);
-    this.canvas.height = Math.round(this.height * this.dpr);
+    this.canvas.width = nextW;
+    this.canvas.height = nextH;
     this.dirty = true;
   }
 
@@ -155,7 +159,7 @@ export class WaveformCanvasRenderer {
     this.dirty = true;
   }
 
-  render({ dtSec, playheadPct = 0, isPlaying = false, theme = 'dark', style = 'studio', accentRgb = '24, 226, 153', energy = 0 }) {
+  render({ dtSec, playheadPct = 0, isPlaying = false, theme = 'dark', style = 'studio', accentRgb = '250, 45, 85', energy = 0 }) {
     const ctx = this.ctx;
     if (!ctx || this.width < 10) return;
 
@@ -306,12 +310,12 @@ export class SonicOrbRenderer {
     this.binLevels = new Float32Array(64);
   }
 
-  triggerRipple(colorRgb = '24, 226, 153') {
+  triggerRipple(colorRgb = '250, 45, 85') {
     this.ripples.push({ r: 58, alpha: 0.75, speed: 175, rgb: colorRgb });
     this.ripples.push({ r: 54, alpha: 0.42, speed: 120, rgb: colorRgb });
   }
 
-  render({ dtSec, isPlaying, elapsedSec, targetDur, bins, energy, accentRgb = '24, 226, 153', style = 'studio', theme = 'dark' }) {
+  render({ dtSec, isPlaying, elapsedSec, targetDur, bins, energy, accentRgb = '250, 45, 85', style = 'studio', theme = 'dark' }) {
     const ctx = this.ctx;
     if (!ctx) return;
 
