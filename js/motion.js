@@ -1,7 +1,24 @@
-// High-Refresh-Rate (60Hz / 120Hz / 144Hz / 240Hz+) Motion, Spring Physics & GPU Canvas Engine
-// Zero DOM layout thrashing inside rAF; frame-independent delta-time physics everywhere.
+// High-Refresh-Rate (60Hz / 120Hz / 144Hz / 240Hz+) & Low-End/Mobile Adaptive Motion Engine
+// Zero DOM layout thrashing, batched Canvas 2D draw calls, zero GC churn, zero compositor flicker.
 
-import { STAGES, timeToProgressPct, stageEndPct } from './scoring.js';
+import { STAGES, stageEndPct } from './scoring.js';
+
+// ============================================================================
+// 0. Adaptive Device Capability Detector (Auto-Tunes for Low-End & Mobile)
+// ============================================================================
+
+export function detectPerformanceTier() {
+  if (typeof window === 'undefined') return 'ultra';
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return 'lite';
+
+  const cores = navigator.hardwareConcurrency || 4;
+  const mem = navigator.deviceMemory || 8;
+  const isCoarse = window.matchMedia?.('(pointer: coarse)').matches || false;
+  const isNarrow = window.innerWidth <= 768;
+
+  if (cores <= 4 || mem <= 4 || isCoarse || isNarrow) return 'lite';
+  return 'ultra';
+}
 
 // ============================================================================
 // 1. Frame-Independent Damped Harmonic Spring (Identical feel at 60–360Hz+)
@@ -28,7 +45,6 @@ export class Spring {
   }
 
   step(dtSec) {
-    // Clamp large frame gaps (e.g. tab switch) & sub-step for numerical stability at any Hz
     const clamped = Math.min(0.05, Math.max(0.001, dtSec));
     const subSteps = clamped > 0.016 ? 2 : 1;
     const h = clamped / subSteps;
@@ -50,7 +66,7 @@ export class Spring {
 }
 
 // ============================================================================
-// 2. Spring-Animated Sliding Pill Indicator (for Nav & Segmented Controls)
+// 2. Spring-Animated Sliding Pill Indicator (Zero Sub-Pixel Jitter)
 // ============================================================================
 
 export class SlidingPill {
@@ -62,9 +78,11 @@ export class SlidingPill {
     this.pill.setAttribute('aria-hidden', 'true');
     container.prepend(this.pill);
 
-    this.xSpring = new Spring(0, { stiffness: 420, damping: 32, precision: 0.05 });
-    this.wSpring = new Spring(0, { stiffness: 420, damping: 32, precision: 0.05 });
+    this.xSpring = new Spring(0, { stiffness: 420, damping: 34, precision: 0.12 });
+    this.wSpring = new Spring(0, { stiffness: 420, damping: 34, precision: 0.2 });
     this.initialized = false;
+    this.lastX = -999;
+    this.lastW = -999;
   }
 
   measure(instant = false) {
@@ -84,7 +102,7 @@ export class SlidingPill {
       this.xSpring.snap(targetX);
       this.wSpring.snap(targetW);
       this.initialized = true;
-      this.applyTransform();
+      this.applyTransform(true);
     } else {
       this.xSpring.setTarget(targetX);
       this.wSpring.setTarget(targetW);
@@ -96,27 +114,36 @@ export class SlidingPill {
     if (!this.initialized) return;
     const m1 = this.xSpring.step(dtSec);
     const m2 = this.wSpring.step(dtSec);
-    if (m1 || m2) this.applyTransform();
+    if (m1 || m2) this.applyTransform(false);
   }
 
-  applyTransform() {
-    this.pill.style.transform = `translate3d(${this.xSpring.value.toFixed(2)}px, 0, 0)`;
-    this.pill.style.width = `${Math.max(0, this.wSpring.value).toFixed(2)}px`;
+  applyTransform(force = false) {
+    const x = Math.round(this.xSpring.value * 4) / 4;
+    const w = Math.round(Math.max(0, this.wSpring.value) * 2) / 2;
+    if (force || Math.abs(x - this.lastX) >= 0.15) {
+      this.lastX = x;
+      this.pill.style.transform = `translate3d(${x}px, 0, 0)`;
+    }
+    if (force || Math.abs(w - this.lastW) >= 0.4) {
+      this.lastW = w;
+      this.pill.style.width = `${w}px`;
+    }
   }
 }
 
 // ============================================================================
-// 3. Hardware-Accelerated High-DPI Canvas Waveform Renderer (Zero DOM Thrash!)
+// 3. Batched High-DPI Canvas Waveform Renderer (3 Draw Calls vs 84!)
 // ============================================================================
 
 export class WaveformCanvasRenderer {
-  constructor(canvas) {
+  constructor(canvas, tier = 'ultra') {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d', { alpha: true });
-    this.barCount = 84;
+    this.tier = tier;
+    this.barCount = tier === 'lite' ? 64 : 84;
     this.barSprings = Array.from(
       { length: this.barCount },
-      () => new Spring(0.28, { stiffness: 210, damping: 20 })
+      () => new Spring(0.28, { stiffness: 220, damping: 22 })
     );
     this.unlockedSpring = new Spring(STAGES[0].pctWidth, { stiffness: 280, damping: 28 });
     this.width = 640;
@@ -125,17 +152,34 @@ export class WaveformCanvasRenderer {
     this.hoverPct = -1;
     this.dirty = true;
     this.lastKey = '';
+    this.lastPeaks = null;
 
     this.resize();
   }
 
-  resize() {
+  setQuality(tier) {
+    if (this.tier === tier) return;
+    this.tier = tier;
+    const nextCount = tier === 'lite' ? 64 : 84;
+    if (nextCount !== this.barCount) {
+      this.barCount = nextCount;
+      this.barSprings = Array.from(
+        { length: this.barCount },
+        () => new Spring(0.28, { stiffness: 220, damping: 22 })
+      );
+      if (this.lastPeaks) this.setPeaks(this.lastPeaks);
+    }
+    this.resize(true);
+  }
+
+  resize(force = false) {
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width < 10 || rect.height < 10) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const maxDpr = this.tier === 'lite' ? 1.5 : 2;
+    const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
     const nextW = Math.round(rect.width * dpr);
     const nextH = Math.round(rect.height * dpr);
-    if (this.canvas.width === nextW && this.canvas.height === nextH) return;
+    if (!force && this.canvas.width === nextW && this.canvas.height === nextH) return;
     this.dpr = dpr;
     this.width = rect.width;
     this.height = rect.height;
@@ -146,6 +190,7 @@ export class WaveformCanvasRenderer {
 
   setPeaks(peaks) {
     if (!peaks || !peaks.length) return;
+    this.lastPeaks = peaks;
     for (let i = 0; i < this.barCount; i++) {
       const srcIdx = Math.min(peaks.length - 1, Math.floor((i / this.barCount) * peaks.length));
       this.barSprings[i].setTarget(peaks[srcIdx]);
@@ -188,7 +233,7 @@ export class WaveformCanvasRenderer {
     // Subtle illuminated unlocked runway tint
     const runwayGrad = ctx.createLinearGradient(0, 0, unlockedX, 0);
     runwayGrad.addColorStop(0, `rgba(${accentRgb}, ${isLight ? 0.14 : 0.15})`);
-    runwayGrad.addColorStop(1, `rgba(${accentRgb}, ${isLight ? 0.04 : 0.04})`);
+    runwayGrad.addColorStop(1, `rgba(${accentRgb}, 0.04)`);
     ctx.fillStyle = runwayGrad;
     ctx.fillRect(0, 0, unlockedX, this.height);
 
@@ -199,57 +244,62 @@ export class WaveformCanvasRenderer {
       ctx.fillRect(hx - 1, 4, 2, this.height - 8);
     }
 
-    // Draw 84 spring-interpolated PCM waveform bars
+    // Batched bar rendering: ONLY 3 GPU fill calls total (played, unlocked, locked)!
     const padX = 8;
     const usableW = this.width - padX * 2;
     const slotW = usableW / this.barCount;
     const barW = Math.max(1.8, slotW * (isArcade ? 0.68 : 0.56));
     const midY = this.height / 2;
     const maxBarH = this.height - 16;
+    const useRound = !isArcade && typeof ctx.roundRect === 'function';
 
-    for (let i = 0; i < this.barCount; i++) {
-      const val = Math.max(0.1, Math.min(1, this.barSprings[i].value));
-      const x = padX + i * slotW + (slotW - barW) * 0.5;
-      const pct = ((x + barW * 0.5) / this.width) * 100;
-      const isUnlocked = pct <= unlockedPct;
-      const isPlayed = isPlaying && pct <= playheadPct;
+    const drawBucket = (bucket, fill) => {
+      ctx.beginPath();
+      let count = 0;
+      for (let i = 0; i < this.barCount; i++) {
+        const x = padX + i * slotW + (slotW - barW) * 0.5;
+        const pct = ((x + barW * 0.5) / this.width) * 100;
+        const isUnlocked = pct <= unlockedPct;
+        const isPlayed = isPlaying && pct <= playheadPct;
+        const b = isPlayed ? 0 : isUnlocked ? 1 : 2;
+        if (b !== bucket) continue;
 
-      let liveBoost = 1;
-      if (isPlaying) {
-        const dist = Math.abs(pct - playheadPct);
-        if (dist < 4.5) liveBoost = 1 + (1 - dist / 4.5) * (0.16 + energy * 0.22);
+        const val = Math.max(0.1, Math.min(1, this.barSprings[i].value));
+        let liveBoost = 1;
+        if (isPlaying) {
+          const dist = Math.abs(pct - playheadPct);
+          if (dist < 4.5) liveBoost = 1 + (1 - dist / 4.5) * (0.16 + energy * 0.22);
+        }
+        const h = Math.max(4, Math.min(maxBarH, val * maxBarH * liveBoost));
+        const y = midY - h * 0.5;
+
+        if (useRound) {
+          const r = Math.min(barW * 0.5, h * 0.5);
+          ctx.roundRect(x, y, barW, h, r);
+        } else {
+          ctx.rect(x, y, barW, h);
+        }
+        count++;
       }
-
-      const h = Math.max(4, Math.min(maxBarH, val * maxBarH * liveBoost));
-      const y = midY - h * 0.5;
-
-      if (isPlayed) {
-        ctx.fillStyle = `rgba(${accentRgb}, 1)`;
-      } else if (isUnlocked) {
-        ctx.fillStyle = isLight ? 'rgba(15, 23, 42, 0.58)' : 'rgba(241, 245, 249, 0.68)';
-      } else {
-        ctx.fillStyle = isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(241, 245, 249, 0.12)';
-      }
-
-      if (isArcade) {
-        ctx.fillRect(x, y, barW, h);
-      } else {
-        const r = Math.min(barW * 0.5, h * 0.5);
-        ctx.beginPath();
-        ctx.roundRect(x, y, barW, h, r);
+      if (count > 0) {
+        ctx.fillStyle = fill;
         ctx.fill();
       }
-    }
+    };
+
+    drawBucket(2, isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(241, 245, 249, 0.12)');
+    drawBucket(1, isLight ? 'rgba(15, 23, 42, 0.58)' : 'rgba(241, 245, 249, 0.7)');
+    if (isPlaying) drawBucket(0, `rgba(${accentRgb}, 1)`);
 
     // Soft locked veil mask beyond unlocked boundary
     if (unlockedX < this.width) {
       const veilGrad = ctx.createLinearGradient(unlockedX, 0, this.width, 0);
       if (isLight) {
-        veilGrad.addColorStop(0, 'rgba(241, 245, 249, 0.42)');
-        veilGrad.addColorStop(1, 'rgba(241, 245, 249, 0.78)');
+        veilGrad.addColorStop(0, 'rgba(245, 241, 243, 0.42)');
+        veilGrad.addColorStop(1, 'rgba(245, 241, 243, 0.78)');
       } else {
-        veilGrad.addColorStop(0, 'rgba(9, 11, 14, 0.35)');
-        veilGrad.addColorStop(1, 'rgba(9, 11, 14, 0.72)');
+        veilGrad.addColorStop(0, 'rgba(10, 10, 13, 0.35)');
+        veilGrad.addColorStop(1, 'rgba(10, 10, 13, 0.72)');
       }
       ctx.fillStyle = veilGrad;
       ctx.fillRect(unlockedX, 0, this.width - unlockedX, this.height);
@@ -266,7 +316,7 @@ export class WaveformCanvasRenderer {
 
     // Glowing unlocked edge hairline
     if (unlockedPct > 0 && unlockedPct < 100) {
-      ctx.fillStyle = `rgba(${accentRgb}, 0.55)`;
+      ctx.fillStyle = `rgba(${accentRgb}, 0.58)`;
       ctx.fillRect(unlockedX - 0.75, 4, 1.5, this.height - 8);
     }
 
@@ -282,9 +332,7 @@ export class WaveformCanvasRenderer {
       ctx.fillStyle = `rgba(${accentRgb}, 0.35)`;
       ctx.fillRect(playheadX - 3.5, 2, 7, this.height - 4);
       ctx.fillStyle = isLight ? `rgba(${accentRgb}, 1)` : '#ffffff';
-      ctx.beginPath();
-      ctx.roundRect(playheadX - 1.25, 3, 2.5, this.height - 6, 2);
-      ctx.fill();
+      ctx.fillRect(playheadX - 1.25, 3, 2.5, this.height - 6);
     }
 
     ctx.restore();
@@ -292,27 +340,58 @@ export class WaveformCanvasRenderer {
 }
 
 // ============================================================================
-// 4. High-DPI Sonic Orb Visualizer (Dual Harmonic Ring + Shockwaves + Arc)
+// 4. Batched High-DPI Sonic Orb Visualizer (Precomputed Trig + Smart Idle!)
 // ============================================================================
 
 export class SonicOrbRenderer {
-  constructor(canvas) {
+  constructor(canvas, tier = 'ultra') {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d', { alpha: true });
     this.size = 300;
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.canvas.width = Math.round(this.size * this.dpr);
-    this.canvas.height = Math.round(this.size * this.dpr);
-
+    this.tier = tier;
     this.phase = 0;
     this.energySpring = new Spring(0, { stiffness: 180, damping: 18 });
     this.ripples = [];
-    this.binLevels = new Float32Array(64);
+    this.idleAccum = 0;
+    this.lastStateKey = '';
+    this.dirty = true;
+
+    this.configureTier(tier);
+  }
+
+  configureTier(tier) {
+    this.tier = tier;
+    this.count = tier === 'lite' ? 48 : 64;
+    const maxDpr = tier === 'lite' ? 1.5 : 2;
+    this.dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+    const px = Math.round(this.size * this.dpr);
+    if (this.canvas.width !== px || this.canvas.height !== px) {
+      this.canvas.width = px;
+      this.canvas.height = px;
+    }
+
+    // Pre-compute unit circle vectors ONCE — zero Math.cos/Math.sin in rAF!
+    this.cosTable = new Float32Array(this.count);
+    this.sinTable = new Float32Array(this.count);
+    this.binLevels = new Float32Array(this.count);
+    for (let i = 0; i < this.count; i++) {
+      const theta = (i / this.count) * Math.PI * 2 - Math.PI / 2;
+      this.cosTable[i] = Math.cos(theta);
+      this.sinTable[i] = Math.sin(theta);
+    }
+    this.dirty = true;
+  }
+
+  setQuality(tier) {
+    if (this.tier !== tier) this.configureTier(tier);
   }
 
   triggerRipple(colorRgb = '250, 45, 85') {
     this.ripples.push({ r: 58, alpha: 0.75, speed: 175, rgb: colorRgb });
-    this.ripples.push({ r: 54, alpha: 0.42, speed: 120, rgb: colorRgb });
+    if (this.tier !== 'lite') {
+      this.ripples.push({ r: 54, alpha: 0.42, speed: 120, rgb: colorRgb });
+    }
+    this.dirty = true;
   }
 
   render({ dtSec, isPlaying, elapsedSec, targetDur, bins, energy, accentRgb = '250, 45, 85', style = 'studio', theme = 'dark' }) {
@@ -321,8 +400,23 @@ export class SonicOrbRenderer {
 
     this.phase += dtSec * (isPlaying ? 2.6 : 0.85);
     this.energySpring.setTarget(isPlaying ? energy : 0);
-    this.energySpring.step(dtSec);
+    const eMoving = this.energySpring.step(dtSec);
     const e = this.energySpring.value;
+
+    const stateKey = `${isPlaying ? 1 : 0}|${theme}|${style}|${accentRgb}`;
+    const isActiveMotion = isPlaying || this.ripples.length > 0 || eMoving || e > 0.005 || this.dirty || stateKey !== this.lastStateKey;
+
+    // Smart Idle Throttle: Full native 60–240Hz+ when playing/rippling; gentle 24fps breathe when completely idle!
+    if (!isActiveMotion) {
+      this.idleAccum += dtSec;
+      const idleInterval = this.tier === 'lite' ? 0.065 : 0.04;
+      if (this.idleAccum < idleInterval) return;
+      this.idleAccum = 0;
+    } else {
+      this.idleAccum = 0;
+      this.dirty = false;
+      this.lastStateKey = stateKey;
+    }
 
     const cx = this.size / 2;
     const cy = this.size / 2;
@@ -336,7 +430,7 @@ export class SonicOrbRenderer {
     // Soft inner acoustic aura behind the disc
     const auraR = 64 + e * 38;
     const aura = ctx.createRadialGradient(cx, cy, 42, cx, cy, auraR + 34);
-    aura.addColorStop(0, `rgba(${accentRgb}, ${isPlaying ? 0.24 + e * 0.22 : 0.08})`);
+    aura.addColorStop(0, `rgba(${accentRgb}, ${isPlaying ? 0.24 + e * 0.22 : 0.09})`);
     aura.addColorStop(1, `rgba(${accentRgb}, 0)`);
     ctx.fillStyle = aura;
     ctx.beginPath();
@@ -359,8 +453,8 @@ export class SonicOrbRenderer {
       ctx.stroke();
     }
 
-    // Smooth harmonic radial frequency bars (64 silky bars with spring smoothing)
-    const count = 64;
+    // Pre-computed trig + 3-bucket alpha batching (3 GPU strokes vs 64!)
+    const count = this.count;
     const innerR = 72;
     const smoothK = Math.min(1, dtSec * 18);
     ctx.lineWidth = isArcade ? 3.2 : 2.2;
@@ -375,17 +469,43 @@ export class SonicOrbRenderer {
       } else if (isPlaying) {
         targetMag = 0.24 + Math.abs(Math.sin(this.phase * 3.8 + i * 0.5)) * 0.42;
       }
-
       this.binLevels[i] += (targetMag - this.binLevels[i]) * smoothK;
-      const mag = this.binLevels[i];
-      const theta = (i / count) * Math.PI * 2 - Math.PI / 2;
-      const len = 5 + mag * (isPlaying ? 46 : 11);
+    }
 
+    if (!isPlaying) {
+      // Single ultra-fast batched stroke while idle!
       ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(theta) * innerR, cy + Math.sin(theta) * innerR);
-      ctx.lineTo(cx + Math.cos(theta) * (innerR + len), cy + Math.sin(theta) * (innerR + len));
-      ctx.strokeStyle = `rgba(${accentRgb}, ${(isPlaying ? 0.34 + mag * 0.66 : isLight ? 0.28 : 0.22).toFixed(3)})`;
+      for (let i = 0; i < count; i++) {
+        const len = 5 + this.binLevels[i] * 11;
+        const cos = this.cosTable[i];
+        const sin = this.sinTable[i];
+        ctx.moveTo(cx + cos * innerR, cy + sin * innerR);
+        ctx.lineTo(cx + cos * (innerR + len), cy + sin * (innerR + len));
+      }
+      ctx.strokeStyle = `rgba(${accentRgb}, ${isLight ? 0.34 : 0.28})`;
       ctx.stroke();
+    } else {
+      // 3 intensity buckets while playing (low / mid / peak) -> 3 strokes instead of 64!
+      const alphas = [0.42, 0.72, 0.98];
+      for (let b = 0; b < 3; b++) {
+        ctx.beginPath();
+        let hasAny = false;
+        for (let i = 0; i < count; i++) {
+          const mag = this.binLevels[i];
+          const bucket = mag < 0.3 ? 0 : mag < 0.62 ? 1 : 2;
+          if (bucket !== b) continue;
+          const len = 5 + mag * 46;
+          const cos = this.cosTable[i];
+          const sin = this.sinTable[i];
+          ctx.moveTo(cx + cos * innerR, cy + sin * innerR);
+          ctx.lineTo(cx + cos * (innerR + len), cy + sin * (innerR + len));
+          hasAny = true;
+        }
+        if (hasAny) {
+          ctx.strokeStyle = `rgba(${accentRgb}, ${alphas[b]})`;
+          ctx.stroke();
+        }
+      }
     }
 
     // Subtle orbital ring guide

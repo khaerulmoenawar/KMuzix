@@ -48,6 +48,7 @@ import {
 } from './multiplayer.js';
 import { AI_RIVALS, aiRival } from './aiRival.js';
 import {
+  detectPerformanceTier,
   SlidingPill,
   WaveformCanvasRenderer,
   SonicOrbRenderer,
@@ -181,6 +182,7 @@ const $ = (id) => document.getElementById(id);
 
 const dom = {
   html: document.documentElement,
+  spotlightBeam: $('spotlightBeam'),
   fpsBadge: $('fpsBadge'),
   confettiCanvas: $('confettiCanvas'),
   floatingReactions: $('floatingReactions'),
@@ -441,6 +443,7 @@ const dom = {
   setLayoutSeg: $('setLayoutSeg'),
   setStyleSeg: $('setStyleSeg'),
   setThemeSeg: $('setThemeSeg'),
+  setPerfSeg: $('setPerfSeg'),
 
   customArtistModal: $('customArtistModal'),
   customArtistForm: $('customArtistForm'),
@@ -473,6 +476,7 @@ let navGlider = null;
 let vsTabGlider = null;
 let waveformRenderer = null;
 let sonicOrb = null;
+let activePerfTier = detectPerformanceTier();
 
 // ============================================================================
 // Utility, Haptics & Visual Helpers
@@ -747,12 +751,26 @@ function updateRankPill() {
   dom.vsRankPill.textContent = `${rank.icon} ${rank.label} · ${stats.vsElo} ELO`;
 }
 
+function resolvePerfTier() {
+  if (settings.perfMode === 'ultra' || settings.perfMode === 'lite') return settings.perfMode;
+  return detectPerformanceTier();
+}
+
+function applyPerfTier(tier) {
+  activePerfTier = tier;
+  dom.html.dataset.perf = tier;
+  waveformRenderer?.setQuality(tier);
+  sonicOrb?.setQuality(tier);
+}
+
 function applySettingsToDom() {
   dom.html.lang = settings.lang;
   dom.html.dataset.theme = settings.theme;
   dom.html.dataset.style = settings.style;
   dom.html.dataset.spotlight = settings.spotlight;
   dom.html.dataset.layout = settings.layout;
+
+  applyPerfTier(resolvePerfTier());
 
   audioEngine.setVolume(settings.volume);
   audioEngine.setSfxEnabled(settings.sfx);
@@ -777,6 +795,7 @@ function applySettingsToDom() {
   syncSegGroup(dom.setLayoutSeg, 'layout', settings.layout);
   syncSegGroup(dom.setStyleSeg, 'style', settings.style);
   syncSegGroup(dom.setThemeSeg, 'theme', settings.theme);
+  if (dom.setPerfSeg) syncSegGroup(dom.setPerfSeg, 'perf', settings.perfMode || 'auto');
 
   renderStageToggles();
   applyTranslations();
@@ -819,16 +838,19 @@ function applyTranslations() {
 }
 
 // ============================================================================
-// High-Refresh-Rate (120Hz/144Hz/240Hz+) GPU Canvas & Spring Physics Engine
+// High-Refresh-Rate (120Hz/144Hz/240Hz+) & Low-End Adaptive Motion Engine
 // ============================================================================
 
 function initMotionEngine() {
+  activePerfTier = resolvePerfTier();
+  dom.html.dataset.perf = activePerfTier;
+
   navGlider = new SlidingPill(dom.modeNav, '.mode-tab.active');
   dom.vsSubTabs.classList.add('has-glider');
   vsTabGlider = new SlidingPill(dom.vsSubTabs, '.seg-btn.active');
 
-  waveformRenderer = new WaveformCanvasRenderer(dom.waveformCanvas);
-  sonicOrb = new SonicOrbRenderer(dom.radialCanvas);
+  waveformRenderer = new WaveformCanvasRenderer(dom.waveformCanvas, activePerfTier);
+  sonicOrb = new SonicOrbRenderer(dom.radialCanvas, activePerfTier);
 
   attachMagneticPull(dom.playDiscBtn, 8);
   attach3dTilt(dom.revealArtworkWrap, 11);
@@ -851,6 +873,9 @@ function initMotionEngine() {
   }
 
   window.addEventListener('resize', () => {
+    if (settings.perfMode === 'auto') {
+      applyPerfTier(detectPerformanceTier());
+    }
     waveformRenderer?.resize();
     navGlider?.measure(true);
     vsTabGlider?.measure(true);
@@ -906,25 +931,42 @@ function startVisualLoop() {
   let lastNow = performance.now();
   let fpsFrameCount = 0;
   let fpsWindowStart = lastNow;
+  let slowWindowStreak = 0;
   let lastTimerText = '';
   let lastPreviewLabel = '';
   let lastSpotEnergySent = -1;
 
   function frame(now) {
+    if (document.hidden) {
+      lastNow = now;
+      fpsFrameCount = 0;
+      fpsWindowStart = now;
+      requestAnimationFrame(frame);
+      return;
+    }
+
     const dtSec = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
     lastNow = now;
 
-    // Optional Live Refresh-Rate Monitor (60 / 120 / 144 / 240Hz+)
-    if (settings.showFps) {
-      fpsFrameCount += 1;
-      const elapsedFps = now - fpsWindowStart;
-      if (elapsedFps >= 500) {
-        const fps = Math.round((fpsFrameCount * 1000) / elapsedFps);
+    // Live Refresh-Rate Monitor + Auto-Adaptive Low-FPS Guard for Low-End Devices
+    fpsFrameCount += 1;
+    const elapsedFps = now - fpsWindowStart;
+    if (elapsedFps >= 500) {
+      const fps = Math.round((fpsFrameCount * 1000) / elapsedFps);
+      if (settings.showFps) {
         dom.fpsBadge.textContent = `${fps} FPS`;
-        fpsFrameCount = 0;
-        fpsWindowStart = now;
       }
-    } else {
+      if (settings.perfMode === 'auto' && activePerfTier === 'ultra') {
+        if (fps < 34) {
+          slowWindowStreak += 1;
+          if (slowWindowStreak >= 3) {
+            applyPerfTier('lite');
+            slowWindowStreak = 0;
+          }
+        } else {
+          slowWindowStreak = 0;
+        }
+      }
       fpsFrameCount = 0;
       fpsWindowStart = now;
     }
@@ -939,9 +981,13 @@ function startVisualLoop() {
     const smoothFactor = 1 - Math.exp(-14 * dtSec);
     smoothEnergy += (targetEnergy - smoothEnergy) * smoothFactor;
 
-    if (settings.spotlight === 'real' && Math.abs(smoothEnergy - lastSpotEnergySent) > 0.002) {
+    // Direct GPU-only spotlight pulse on isolated layer (ZERO root DOM style invalidation!)
+    if (dom.spotlightBeam && settings.spotlight === 'real' && Math.abs(smoothEnergy - lastSpotEnergySent) > 0.008) {
       lastSpotEnergySent = smoothEnergy;
-      dom.html.style.setProperty('--spot-energy', smoothEnergy.toFixed(3));
+      const sx = (1 + smoothEnergy * 0.05).toFixed(3);
+      const sy = (1 + smoothEnergy * 0.1).toFixed(3);
+      dom.spotlightBeam.style.opacity = (0.48 + smoothEnergy * 0.44).toFixed(3);
+      dom.spotlightBeam.style.transform = `translate3d(-50%, 0, 0) scale3d(${sx}, ${sy}, 1)`;
     }
 
     const isCluePlaying = audioEngine.isPlaying && audioEngine.playMode === 'clue';
@@ -952,7 +998,6 @@ function startVisualLoop() {
 
     const playActive = activeViewName === 'play' && state.roundStatus !== 'won' && state.roundStatus !== 'lost';
     if (playActive) {
-      // Render High-DPI Sonic Orb + Harmonic Frequency Ring + Shockwaves + Arc
       sonicOrb?.render({
         dtSec,
         isPlaying: isCluePlaying,
@@ -965,7 +1010,6 @@ function startVisualLoop() {
         theme: settings.theme,
       });
 
-      // Render High-DPI 84-bar Spring Canvas Waveform (zero DOM thrashing!)
       waveformRenderer?.render({
         dtSec,
         playheadPct,
@@ -1562,12 +1606,12 @@ function renderRevealShell({ won, stageIndex, roundScore, track, vsStandingsHtml
 
   if (won) {
     const isInstant = stageIndex === 0;
-    setSpotlightTint(isInstant ? '250, 204, 21' : '24, 226, 153');
+    setSpotlightTint(isInstant ? '250, 204, 21' : '34, 197, 94');
     dom.gameConsole.classList.add(isInstant ? 'instant-flash' : 'win-flash');
     launchConfetti(isInstant);
     popScoreDelta(roundScore, isInstant);
   } else {
-    setSpotlightTint('251, 113, 133');
+    setSpotlightTint('239, 68, 68');
   }
 
   dom.playDiscBtn.classList.add('hidden');
@@ -1579,11 +1623,19 @@ function renderRevealShell({ won, stageIndex, roundScore, track, vsStandingsHtml
   dom.vsAlertStrip.classList.add('hidden');
 
   dom.revealArtworkWrap.classList.remove('hidden');
+  dom.revealArtworkImg.style.opacity = '0';
   dom.revealArtworkImg.onload = () => {
+    dom.revealArtworkImg.style.opacity = '1';
     const rgb = extractDominantColor(dom.revealArtworkImg);
     setArtworkWash(rgb, 1);
   };
+  dom.revealArtworkImg.onerror = () => {
+    dom.revealArtworkImg.style.opacity = '1';
+  };
   dom.revealArtworkImg.src = track.artwork || '';
+  if (dom.revealArtworkImg.complete && dom.revealArtworkImg.naturalWidth > 0) {
+    dom.revealArtworkImg.style.opacity = '1';
+  }
   requestAnimationFrame(() => dom.revealArtworkWrap.classList.add('show-vinyl'));
 
   dom.guessArea.classList.add('hidden');
@@ -2663,6 +2715,7 @@ function showView(viewName) {
       el.classList.remove('view-entering');
       void el.offsetWidth;
       el.classList.add('view-entering');
+      el.addEventListener('animationend', () => el.classList.remove('view-entering'), { once: true });
     }
   });
 
@@ -3933,6 +3986,14 @@ function bindEvents() {
     const btn = e.target.closest('.seg-btn');
     if (!btn) return;
     settings.theme = btn.dataset.theme;
+    saveSettings(settings);
+    audioEngine.playSfx('tick');
+    applySettingsToDom();
+  });
+  dom.setPerfSeg?.addEventListener('click', (e) => {
+    const btn = e.target.closest('.seg-btn');
+    if (!btn) return;
+    settings.perfMode = btn.dataset.perf;
     saveSettings(settings);
     audioEngine.playSfx('tick');
     applySettingsToDom();

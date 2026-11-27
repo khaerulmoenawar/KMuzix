@@ -22,6 +22,7 @@ export const DEFAULT_SETTINGS = {
   sfx: true,
   easySearch: true,
   showFps: false,
+  perfMode: 'auto',
   enabledStages: [true, true, true, true, true],
 };
 
