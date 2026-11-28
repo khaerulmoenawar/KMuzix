@@ -46,6 +46,14 @@ export const DEFAULT_STATS = {
   vsWins: 0,
   vsLosses: 0,
   vsDraws: 0,
+  rankedElo: 1000,
+  rankedPeakElo: 1000,
+  rankedWins: 0,
+  rankedLosses: 0,
+  rankedDraws: 0,
+  rankedStreak: 0,
+  bestRankedStreak: 0,
+  placementPlayed: 0,
   stageWins: [0, 0, 0, 0, 0],
   diffWins: { easy: 0, medium: 0, hard: 0, expert: 0, impossible: 0 },
   genreWins: { pop: 0, rock: 0, alternative: 0, hiphop: 0, rnb: 0, electronic: 0, kpop: 0 },
@@ -101,11 +109,44 @@ export function loadStats() {
   st.genreWins = { ...DEFAULT_STATS.genreWins, ...(st.genreWins || {}) };
   if (typeof st.vsElo !== 'number') st.vsElo = 1000;
   if (typeof st.vsPeakElo !== 'number') st.vsPeakElo = st.vsElo;
+  if (typeof st.rankedElo !== 'number') st.rankedElo = st.vsElo || 1000;
+  if (typeof st.rankedPeakElo !== 'number') st.rankedPeakElo = Math.max(st.rankedElo, st.vsPeakElo || 1000);
+  if (typeof st.rankedWins !== 'number') st.rankedWins = 0;
+  if (typeof st.rankedLosses !== 'number') st.rankedLosses = 0;
+  if (typeof st.rankedDraws !== 'number') st.rankedDraws = 0;
+  if (typeof st.rankedStreak !== 'number') st.rankedStreak = 0;
+  if (typeof st.bestRankedStreak !== 'number') st.bestRankedStreak = 0;
+  if (typeof st.placementPlayed !== 'number') st.placementPlayed = 0;
   return st;
 }
 
 export function saveStats(stats) {
   writeJson(KEYS.STATS, stats);
+}
+
+export function hydrateLocalFromCloud({ stats = null, settings = null, profile = null } = {}) {
+  if (profile) {
+    saveProfile({
+      name: profile.username || profile.name || '',
+      avatar: profile.avatar || '🎧',
+    });
+  }
+  if (stats && typeof stats === 'object') {
+    const merged = {
+      ...structuredClone(DEFAULT_STATS),
+      ...stats,
+      diffWins: { ...DEFAULT_STATS.diffWins, ...(stats.diffWins || {}) },
+      genreWins: { ...DEFAULT_STATS.genreWins, ...(stats.genreWins || {}) },
+    };
+    saveStats(merged);
+  }
+  if (settings && typeof settings === 'object') {
+    const mergedSet = { ...structuredClone(DEFAULT_SETTINGS), ...settings };
+    if (!Array.isArray(mergedSet.enabledStages) || mergedSet.enabledStages.length !== 5) {
+      mergedSet.enabledStages = [true, true, true, true, true];
+    }
+    saveSettings(mergedSet);
+  }
 }
 
 export function recordRoundStat({ won, stageIndex, difficulty, genre }) {
@@ -131,10 +172,125 @@ export function recordRoundStat({ won, stageIndex, difficulty, genre }) {
   return stats;
 }
 
-export function recordVersusOutcome({ outcome, opponentElo = 1000 }) {
-  // outcome: 'win' | 'loss' | 'draw'
+const RANK_TIERS = [
+  { tier: 'bronze', name: 'Bronze', min: 0, max: 950, icon: '●', color: '#cd7f32', hasDiv: true },
+  { tier: 'silver', name: 'Silver', min: 950, max: 1150, icon: '◈', color: '#cbd5e1', hasDiv: true },
+  { tier: 'gold', name: 'Gold', min: 1150, max: 1350, icon: '★', color: '#facc15', hasDiv: true },
+  { tier: 'platinum', name: 'Platinum', min: 1350, max: 1550, icon: '✦', color: '#38bdf8', hasDiv: true },
+  { tier: 'diamond', name: 'Diamond', min: 1550, max: 1750, icon: '💎', color: '#a855f7', hasDiv: true },
+  { tier: 'master', name: 'Master', min: 1750, max: 2000, icon: '🔥', color: '#fa2d55', hasDiv: false },
+  { tier: 'grandmaster', name: 'Grandmaster', min: 2000, max: 2600, icon: '👑', color: '#ff4d8d', hasDiv: false },
+];
+
+export function getRankBadge(eloInput) {
+  const elo = Math.max(400, Math.round(Number(eloInput || 1000)));
+  let idx = 0;
+  for (let i = 0; i < RANK_TIERS.length; i++) {
+    if (elo >= RANK_TIERS[i].min) idx = i;
+  }
+  const t = RANK_TIERS[idx];
+  const nextTier = RANK_TIERS[idx + 1] || null;
+
+  let division = '';
+  let subMin = t.min;
+  let subMax = t.max;
+
+  if (t.hasDiv) {
+    const span = t.max - t.min;
+    const step = span / 3;
+    const rel = Math.max(0, elo - t.min);
+    if (rel < step) {
+      division = 'III';
+      subMin = Math.round(t.min);
+      subMax = Math.round(t.min + step);
+    } else if (rel < step * 2) {
+      division = 'II';
+      subMin = Math.round(t.min + step);
+      subMax = Math.round(t.min + step * 2);
+    } else {
+      division = 'I';
+      subMin = Math.round(t.min + step * 2);
+      subMax = t.max;
+    }
+  } else if (t.tier === 'bronze') {
+    subMin = 400;
+  }
+
+  const label = division ? `${t.name} ${division}` : t.name;
+  const floor = t.tier === 'bronze' && subMin === 0 ? 400 : subMin;
+  const progressPct = nextTier
+    ? Math.max(4, Math.min(100, Math.round(((elo - floor) / Math.max(1, subMax - floor)) * 100)))
+    : 100;
+
+  let nextTierLabel = nextTier ? (nextTier.hasDiv ? `${nextTier.name} III` : nextTier.name) : 'MAX';
+  if (t.hasDiv && division === 'III') nextTierLabel = `${t.name} II`;
+  else if (t.hasDiv && division === 'II') nextTierLabel = `${t.name} I`;
+
+  return {
+    tier: t.tier,
+    tierIndex: idx,
+    division,
+    label,
+    color: t.color,
+    icon: t.icon,
+    elo,
+    progressPct,
+    eloToNext: nextTier || division !== '' ? Math.max(0, subMax - elo) : 0,
+    nextTierLabel,
+  };
+}
+
+export function previewRankedStakes(myElo = 1000, opponentElo = 1000, placementPlayed = 5, rankedStreak = 0) {
+  const K = placementPlayed < 5 ? 48 : myElo >= 1800 ? 24 : 32;
+  const expected = 1 / (1 + Math.pow(10, (opponentElo - myElo) / 400));
+  const streakBonus = rankedStreak >= 2 ? 3 : 0; // 3rd win in a row earns +3 bonus
+  const winDelta = Math.max(8, Math.round(K * (1 - expected)) + streakBonus);
+  const lossDelta = Math.min(-6, Math.round(K * (0 - expected)));
+  const drawDelta = Math.round(K * (0.5 - expected));
+  return { winDelta, lossDelta, drawDelta };
+}
+
+export function recordRankedOutcome({ outcome, opponentElo = 1000 }) {
   const stats = loadStats();
-  const K = 32;
+  const oldElo = stats.rankedElo || 1000;
+  const oldBadge = getRankBadge(oldElo);
+  const stakes = previewRankedStakes(oldElo, opponentElo, stats.placementPlayed || 0, stats.rankedStreak || 0);
+  const delta = outcome === 'win' ? stakes.winDelta : outcome === 'loss' ? stakes.lossDelta : stakes.drawDelta;
+
+  const newElo = Math.max(400, oldElo + delta);
+  stats.rankedElo = newElo;
+  stats.vsElo = newElo;
+  if (newElo > stats.rankedPeakElo) stats.rankedPeakElo = newElo;
+  if (newElo > stats.vsPeakElo) stats.vsPeakElo = newElo;
+
+  stats.placementPlayed = (stats.placementPlayed || 0) + 1;
+  if (outcome === 'win') {
+    stats.rankedWins += 1;
+    stats.vsWins += 1;
+    stats.rankedStreak = (stats.rankedStreak || 0) + 1;
+    if (stats.rankedStreak > (stats.bestRankedStreak || 0)) {
+      stats.bestRankedStreak = stats.rankedStreak;
+    }
+  } else if (outcome === 'loss') {
+    stats.rankedLosses += 1;
+    stats.vsLosses += 1;
+    stats.rankedStreak = 0;
+  } else {
+    stats.rankedDraws += 1;
+    stats.vsDraws += 1;
+  }
+
+  saveStats(stats);
+  const newBadge = getRankBadge(newElo);
+  const promoted = newBadge.label !== oldBadge.label && newElo > oldElo;
+  const demoted = newBadge.label !== oldBadge.label && newElo < oldElo;
+  return { stats, delta, oldElo, newElo, oldBadge, newBadge, promoted, demoted };
+}
+
+export function recordVersusOutcome({ outcome, opponentElo = 1000 }) {
+  // Casual / AI Sparring outcome (updates casual W-L without corrupting official PvP Ranked ladder)
+  const stats = loadStats();
+  const K = 20;
   const expected = 1 / (1 + Math.pow(10, (opponentElo - stats.vsElo) / 400));
   const actual = outcome === 'win' ? 1 : outcome === 'draw' ? 0.5 : 0;
   const delta = Math.round(K * (actual - expected));
@@ -145,15 +301,6 @@ export function recordVersusOutcome({ outcome, opponentElo = 1000 }) {
   else stats.vsDraws += 1;
   saveStats(stats);
   return { stats, delta, newElo: stats.vsElo };
-}
-
-export function getRankBadge(elo) {
-  if (elo >= 1700) return { tier: 'legend', label: '0.1s Legend', color: '#f5a623', icon: '👑' };
-  if (elo >= 1450) return { tier: 'diamond', label: 'Diamond Ear', color: '#38bdf8', icon: '💎' };
-  if (elo >= 1250) return { tier: 'platinum', label: 'Platinum', color: '#26cf84', icon: '✦' };
-  if (elo >= 1100) return { tier: 'gold', label: 'Gold', color: '#eab308', icon: '★' };
-  if (elo >= 950) return { tier: 'silver', label: 'Silver', color: '#cbd5e1', icon: '◈' };
-  return { tier: 'bronze', label: 'Bronze', color: '#cd7f32', icon: '●' };
 }
 
 export function recordSurvivalBest(score, count) {

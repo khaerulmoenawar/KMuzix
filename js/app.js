@@ -28,6 +28,9 @@ import {
   loadStats,
   recordRoundStat,
   recordVersusOutcome,
+  recordRankedOutcome,
+  previewRankedStakes,
+  hydrateLocalFromCloud,
   getRankBadge,
   recordSurvivalBest,
   resetAllStats,
@@ -43,11 +46,15 @@ import { downloadShareCard } from './shareCard.js';
 import {
   onlineRoom,
   buildRoomInviteLink,
+  buildRankedInviteLink,
   extractRoomCodeFromHash,
+  extractRankedCodeFromHash,
   sanitizeRoomCode,
 } from './multiplayer.js';
 import { AI_RIVALS, aiRival } from './aiRival.js';
 import { infinitePool } from './infinitePool.js';
+import { accountService, rankedMatchmaker } from './account.js';
+import { getActiveSupabaseConfig } from './supabaseConfig.js';
 import {
   KMODE_EMOJIS,
   kmodeLibrary,
@@ -97,9 +104,12 @@ const QUICK_MIXES = {
 };
 
 const state = {
-  // 'unlimited' | 'daily' | 'archive' | 'survival' | 'party' | 'online_vs' | 'ai_vs'
+  // 'unlimited' | 'daily' | 'archive' | 'survival' | 'kmode' | 'party' | 'online_vs' | 'ai_vs'
   mode: 'unlimited',
-  vsSubTab: 'online', // 'online' | 'ai' | 'local'
+  vsSubTab: 'ranked', // 'ranked' | 'online' | 'ai' | 'local'
+  rankedBoardTab: 'leaderboard', // 'leaderboard' | 'history'
+  accAuthTab: 'login', // 'login' | 'register'
+  accRegisterAvatar: '🎧',
 
   // Unlimited filters
   filters: { difficulty: 'all', region: 'all', genre: 'all', era: 'all', artist: 'all' },
@@ -573,6 +583,73 @@ const dom = {
   kmodeSaveOnlyBtn: $('kmodeSaveOnlyBtn'),
   kmodeSaveAndPlayBtn: $('kmodeSaveAndPlayBtn'),
 
+  // Account Header & Modal
+  accountHeaderBtn: $('accountHeaderBtn'),
+  accHeaderDot: $('accHeaderDot'),
+  accHeaderAvatar: $('accHeaderAvatar'),
+  accHeaderLabel: $('accHeaderLabel'),
+  accountModal: $('accountModal'),
+  accCloudModeBadge: $('accCloudModeBadge'),
+  accModeSubtitle: $('accModeSubtitle'),
+  accAuthView: $('accAuthView'),
+  accAuthTabs: $('accAuthTabs'),
+  accAuthForm: $('accAuthForm'),
+  accUsernameInput: $('accUsernameInput'),
+  accPasswordInput: $('accPasswordInput'),
+  accRegisterAvatarRow: $('accRegisterAvatarRow'),
+  accAvatarPicker: $('accAvatarPicker'),
+  accAuthStatus: $('accAuthStatus'),
+  accAuthSubmitBtn: $('accAuthSubmitBtn'),
+  accProfileView: $('accProfileView'),
+  accProfAvatar: $('accProfAvatar'),
+  accProfUsername: $('accProfUsername'),
+  accProfRankLine: $('accProfRankLine'),
+  accProfAvatarPicker: $('accProfAvatarPicker'),
+  accSyncNowBtn: $('accSyncNowBtn'),
+  accLogoutBtn: $('accLogoutBtn'),
+  accCloudDetails: $('accCloudDetails'),
+  accCloudForm: $('accCloudForm'),
+  accCloudUrlInput: $('accCloudUrlInput'),
+  accCloudKeyInput: $('accCloudKeyInput'),
+  accCloudStatus: $('accCloudStatus'),
+  accCloudSaveBtn: $('accCloudSaveBtn'),
+  accCloudDisconnectBtn: $('accCloudDisconnectBtn'),
+
+  // PvP Ranked Arena, Matchmaking Radar, Leaderboard & Lobby Banners
+  rankedArenaBox: $('rankedArenaBox'),
+  rankedLoginStrip: $('rankedLoginStrip'),
+  rankedOpenAccountBtn: $('rankedOpenAccountBtn'),
+  rankedTierEmblem: $('rankedTierEmblem'),
+  rankedMetaChip: $('rankedMetaChip'),
+  rankedTierName: $('rankedTierName'),
+  rankedEloNum: $('rankedEloNum'),
+  rankedProgressFill: $('rankedProgressFill'),
+  rankedNextText: $('rankedNextText'),
+  rankedPeakVal: $('rankedPeakVal'),
+  rankedWinRateVal: $('rankedWinRateVal'),
+  rankedRecordVal: $('rankedRecordVal'),
+  rankedQueueRadar: $('rankedQueueRadar'),
+  rankedQueueTitle: $('rankedQueueTitle'),
+  rankedQueueSub: $('rankedQueueSub'),
+  rankedCancelQueueBtn: $('rankedCancelQueueBtn'),
+  rankedPlayGrid: $('rankedPlayGrid'),
+  rankedRegionSelect: $('rankedRegionSelect'),
+  rankedFindMatchBtn: $('rankedFindMatchBtn'),
+  rankedQueueNotice: $('rankedQueueNotice'),
+  rankedCreateDirectBtn: $('rankedCreateDirectBtn'),
+  rankedJoinForm: $('rankedJoinForm'),
+  rankedJoinInput: $('rankedJoinInput'),
+  rankedJoinBtn: $('rankedJoinBtn'),
+  rankedConnectStatus: $('rankedConnectStatus'),
+  rankedBoardTabs: $('rankedBoardTabs'),
+  rankedLeaderboardList: $('rankedLeaderboardList'),
+  rankedHistoryList: $('rankedHistoryList'),
+  rankedRefreshBtn: $('rankedRefreshBtn'),
+  lobbyRankedBanner: $('lobbyRankedBanner'),
+  lobbyRankedStakes: $('lobbyRankedStakes'),
+  lobbyRulesSection: $('lobbyRulesSection'),
+  vsPromotionBanner: $('vsPromotionBanner'),
+
   helpModal: $('helpModal'),
   toastStack: $('toastStack'),
 };
@@ -835,34 +912,55 @@ function animateConfetti(now) {
 // ============================================================================
 
 function getPlayerProfile() {
+  if (accountService.isLoggedIn()) {
+    return {
+      name: accountService.user.username,
+      avatar: accountService.user.avatar || profile.avatar || '🎧',
+      accountId: accountService.user.id,
+    };
+  }
   const typed = dom.vsNicknameInput?.value.trim();
   const name = typed || profile.name || (settings.lang === 'id' ? 'Pemain' : 'Listener');
-  return { name: name.slice(0, 18), avatar: profile.avatar || '🎧' };
+  return { name: name.slice(0, 18), avatar: profile.avatar || '🎧', accountId: null };
 }
 
 function renderProfilePicker() {
+  const loggedIn = accountService.isLoggedIn();
+  const activeAvatar = loggedIn ? accountService.user.avatar || profile.avatar || '🎧' : profile.avatar || '🎧';
   dom.avatarPicker.innerHTML = '';
   AVATAR_OPTIONS.forEach((em) => {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = `avatar-opt ${profile.avatar === em ? 'active' : ''}`;
+    btn.className = `avatar-opt ${activeAvatar === em ? 'active' : ''}`;
     btn.textContent = em;
     btn.addEventListener('click', () => {
       profile.avatar = em;
       saveProfile(profile);
+      if (accountService.isLoggedIn()) {
+        accountService.user.avatar = em;
+        updateAccountHeaderUI();
+        triggerCloudSync(true);
+      }
       audioEngine.playSfx('tick');
       renderProfilePicker();
     });
     dom.avatarPicker.appendChild(btn);
   });
-  dom.vsNicknameInput.value = profile.name || '';
+  if (loggedIn) {
+    dom.vsNicknameInput.value = `@${accountService.user.username}`;
+    dom.vsNicknameInput.readOnly = true;
+  } else {
+    dom.vsNicknameInput.readOnly = false;
+    dom.vsNicknameInput.value = profile.name || '';
+  }
   updateRankPill();
 }
 
 function updateRankPill() {
   const stats = loadStats();
-  const rank = getRankBadge(stats.vsElo);
-  dom.vsRankPill.textContent = `${rank.icon} ${rank.label} · ${stats.vsElo} ELO`;
+  const elo = stats.rankedElo ?? stats.vsElo ?? 1000;
+  const rank = getRankBadge(elo);
+  dom.vsRankPill.textContent = `${rank.icon} ${rank.label} · ${elo.toLocaleString()} ELO`;
 }
 
 function resolvePerfTier() {
@@ -945,6 +1043,14 @@ function applyTranslations() {
   if (state.mode === 'daily' && !dom.dailyIntroView.classList.contains('hidden')) renderDailyLobby();
   if (state.mode === 'archive' && !dom.archiveView.classList.contains('hidden')) renderArchiveGrid();
   if (!dom.kmodeView.classList.contains('hidden')) renderKModeHub();
+  updateAccountHeaderUI();
+  updateRankPill();
+  if (!dom.versusView.classList.contains('hidden') && state.vsSubTab === 'ranked' && !dom.rankedArenaBox.classList.contains('hidden')) {
+    renderRankedArena();
+  }
+  if (dom.accountModal && !dom.accountModal.classList.contains('hidden')) {
+    renderAccountModal();
+  }
   syncKModeRegionOptions();
   if (state.customArtist) {
     dom.customArtistBannerText.textContent = t('artistCustomActive', { name: state.customArtist.name });
@@ -2095,6 +2201,7 @@ function finishRound(won) {
     track: state.track,
     nextCtaText: nextText,
   });
+  triggerCloudSync();
 }
 
 function handleNextAction() {
@@ -2172,8 +2279,9 @@ function setupOnlineRoomCallbacks() {
     if (rs.phase === 'lobby') {
       audioEngine.stop();
       state.mode = 'versus';
-      state.vsSubTab = 'online';
+      state.vsSubTab = rs.config?.ranked ? 'ranked' : 'online';
       state.onlineEloAppliedForMatch = false;
+      state.rankedAutoStarting = false;
       state.lastOnlinePhase = 'lobby';
       state.lastOnlineRoundIdx = -1;
       state.lastOnlineBuzzStage = -1;
@@ -2378,7 +2486,53 @@ function setupOnlineRoomCallbacks() {
 
   onlineRoom.onReaction = (msg) => spawnFloatingReaction(msg);
 
-  onlineRoom.onDisconnect = () => {
+  onlineRoom.onGuestJoined = (rs) => {
+    if (!onlineRoom.isHost || !rs?.config?.ranked || !rs.config.autoStartOnPair) return;
+    if (rs.phase !== 'lobby' || state.rankedAutoStarting) return;
+    const connected = rs.players.filter((p) => p.connected);
+    if (connected.length < 2) return;
+    state.rankedAutoStarting = true;
+    setTimeout(() => {
+      if (onlineRoom.isActive() && onlineRoom.isHost && onlineRoom.state?.phase === 'lobby') {
+        launchOfficialRankedMatch(onlineRoom.state);
+      } else {
+        state.rankedAutoStarting = false;
+      }
+    }, 1100);
+  };
+
+  onlineRoom.onDisconnect = (reason, snap, myPrevId) => {
+    if (reason === 'ranked_host_forfeit' && snap && !state.onlineEloAppliedForMatch) {
+      state.onlineEloAppliedForMatch = true;
+      const mePrev = snap.players?.find((p) => p.id === myPrevId);
+      const oppPrev = snap.players?.find((p) => p.id !== myPrevId);
+      const res = recordRankedOutcome({ outcome: 'win', opponentElo: oppPrev?.elo || 1000 });
+      accountService.recordRankedMatch({
+        roomCode: snap.code,
+        region: snap.config?.region || 'all',
+        myScore: mePrev?.score || 0,
+        oppAccountId: oppPrev?.accountId || null,
+        oppName: oppPrev?.name || 'Opponent',
+        oppAvatar: oppPrev?.avatar || '⚡',
+        oppElo: oppPrev?.elo || 1000,
+        oppScore: oppPrev?.score || 0,
+        outcome: 'win',
+        eloBefore: res.oldElo,
+        eloDelta: res.delta,
+        roundsCount: snap.totalRounds || 7,
+        forfeit: true,
+        isHost: false,
+      });
+      triggerCloudSync(true);
+      updateRankPill();
+      showToast(`${t('rankedForfeitWin')} (+${res.delta} ELO)`, 'success');
+      state.mode = 'versus';
+      state.vsSubTab = 'ranked';
+      renderVersusHub();
+      showView('versus');
+      return;
+    }
+
     showToast(t('vsHostLeft'), 'warn');
     state.mode = 'versus';
     renderVersusHub();
@@ -2395,17 +2549,45 @@ function enterWaitingState(msg, isFailed) {
 }
 
 function renderOnlineLobby(rs) {
+  const isRanked = Boolean(rs.config?.ranked);
   dom.vsSubTabsWrap.classList.add('hidden');
+  dom.rankedArenaBox.classList.add('hidden');
   dom.onlineLandingBox.classList.add('hidden');
   dom.aiRivalBox.classList.add('hidden');
   dom.localPartyBox.classList.add('hidden');
   dom.vsFinishedBox.classList.add('hidden');
   dom.onlineLobbyBox.classList.remove('hidden');
 
+  dom.lobbyRankedBanner.classList.toggle('hidden', !isRanked);
+  dom.lobbyRulesSection.classList.toggle('hidden', isRanked);
+
   dom.lobbyCodeDisplay.textContent = rs.code;
   const maxP = rs.config.format === 'duel' ? 2 : 16;
   const connected = rs.players.filter((p) => p.connected);
   dom.lobbyPlayerCount.textContent = `${connected.length} / ${maxP}`;
+
+  if (isRanked) {
+    const opp = connected.find((p) => p.id !== onlineRoom.myId);
+    if (opp) {
+      const stats = loadStats();
+      const stakes = previewRankedStakes(
+        stats.rankedElo || 1000,
+        opp.elo || 1000,
+        stats.placementPlayed || 0,
+        stats.rankedStreak || 0
+      );
+      dom.lobbyRankedStakes.textContent = t('rankedStakesLine', {
+        win: stakes.winDelta,
+        loss: stakes.lossDelta,
+      });
+    } else {
+      const regText =
+        rs.config.region === 'all'
+          ? t('regAll')
+          : String(rs.config.region || 'all').toUpperCase();
+      dom.lobbyRankedStakes.textContent = `${regText} · ${t('vsNeedMorePlayers')}`;
+    }
+  }
 
   dom.lobbyPlayersGrid.innerHTML = '';
   connected.forEach((p) => {
@@ -2413,11 +2595,12 @@ function renderOnlineLobby(rs) {
     card.className = `lobby-player-card ${p.ready ? 'ready' : ''}`;
     const badgeCls = p.isHost ? 'host' : p.ready ? 'ready' : '';
     const badgeTxt = p.isHost ? 'HOST' : p.ready ? 'READY' : 'WAIT';
+    const rBadge = getRankBadge(p.elo || 1000);
     card.innerHTML = `
       <span class="lp-avatar">${escapeHtml(p.avatar)}</span>
       <div class="lp-meta">
         <strong>${escapeHtml(p.name)}${p.id === onlineRoom.myId ? ' (You)' : ''}</strong>
-        <span class="lp-sub">${p.elo} ELO · ${p.pingMs}ms</span>
+        <span class="lp-sub">${rBadge.icon} ${escapeHtml(rBadge.label)} · ${p.elo} ELO · ${p.pingMs}ms</span>
       </div>
       <span class="lp-badge ${badgeCls}">${badgeTxt}</span>
     `;
@@ -2427,7 +2610,7 @@ function renderOnlineLobby(rs) {
   // Sync ruleset & config selectors
   dom.lobbyRulesetGrid.querySelectorAll('.ruleset-card').forEach((card) => {
     card.classList.toggle('active', card.dataset.ruleset === rs.config.ruleset);
-    card.disabled = !onlineRoom.isHost;
+    card.disabled = !onlineRoom.isHost || isRanked;
   });
   dom.vsRoundsSelect.value = String(rs.config.rounds);
   dom.vsTimerSelect.value = String(rs.config.roundSeconds);
@@ -2435,12 +2618,14 @@ function renderOnlineLobby(rs) {
   dom.vsDiffSelect.value = rs.config.difficulty;
 
   [dom.vsRoundsSelect, dom.vsTimerSelect, dom.vsRegionSelect, dom.vsDiffSelect].forEach((sel) => {
-    sel.disabled = !onlineRoom.isHost;
+    sel.disabled = !onlineRoom.isHost || isRanked;
   });
 
   if (onlineRoom.isHost) {
     dom.startOnlineMatchBtn.classList.remove('hidden');
     dom.guestReadyBtn.classList.add('hidden');
+    // Ranked 1v1 strictly requires a human opponent (cannot farm ELO solo!)
+    dom.startOnlineMatchBtn.disabled = isRanked && connected.length < 2;
     dom.lobbyFooterHint.textContent = connected.length < 2 ? t('vsNeedMorePlayers') : '';
   } else {
     dom.startOnlineMatchBtn.classList.add('hidden');
@@ -2568,34 +2753,95 @@ function renderOnlineRoundReveal(rs) {
 }
 
 function renderOnlineFinishedPodium(rs) {
+  const isRanked = Boolean(rs.config?.ranked);
   dom.vsSubTabsWrap.classList.add('hidden');
+  dom.rankedArenaBox.classList.add('hidden');
   dom.onlineLandingBox.classList.add('hidden');
   dom.onlineLobbyBox.classList.add('hidden');
   dom.aiRivalBox.classList.add('hidden');
   dom.localPartyBox.classList.add('hidden');
   dom.vsFinishedBox.classList.remove('hidden');
 
-  const ranked = [...rs.players].sort((a, b) => b.score - a.score || b.wins - a.wins);
+  const ranked = [...rs.players].sort((a, b) => {
+    if (rs.forfeitWinnerId) {
+      if (a.id === rs.forfeitWinnerId) return -1;
+      if (b.id === rs.forfeitWinnerId) return 1;
+    }
+    return b.score - a.score || b.wins - a.wins;
+  });
   const me = onlineRoom.getMe();
   const topScore = ranked[0]?.score || 0;
-  const isTie = ranked.length > 1 && ranked[1].score === topScore;
+  const isTie = !rs.forfeitWinnerId && ranked.length > 1 && ranked[1].score === topScore;
 
   // Apply ELO update once for multi-player online matches
   dom.vsEloDeltaBadge.classList.add('hidden');
+  dom.vsPromotionBanner.classList.add('hidden');
+  dom.vsPromotionBanner.classList.remove('demoted');
+
   if (!state.onlineEloAppliedForMatch && ranked.length >= 2 && me) {
     state.onlineEloAppliedForMatch = true;
     const opps = onlineRoom.getOpponents();
-    const avgOppElo = opps.reduce((s, o) => s + (o.elo || 1000), 0) / Math.max(1, opps.length);
-    const outcome = isTie && me.score === topScore ? 'draw' : ranked[0].id === me.id ? 'win' : 'loss';
-    const res = recordVersusOutcome({ outcome, opponentElo: avgOppElo });
-    const sign = res.delta >= 0 ? '+' : '';
-    dom.vsEloDeltaBadge.textContent = t('vsEloChange', { elo: res.newElo, delta: `${sign}${res.delta}` });
-    dom.vsEloDeltaBadge.classList.remove('hidden');
-    updateRankPill();
+    const outcome = rs.forfeitWinnerId
+      ? rs.forfeitWinnerId === me.id
+        ? 'win'
+        : 'loss'
+      : isTie && me.score === topScore
+      ? 'draw'
+      : ranked[0].id === me.id
+      ? 'win'
+      : 'loss';
+
+    if (isRanked) {
+      const opp = opps[0];
+      const res = recordRankedOutcome({ outcome, opponentElo: opp?.elo || 1000 });
+      const sign = res.delta >= 0 ? '+' : '';
+      dom.vsEloDeltaBadge.textContent = `${res.newBadge.icon} ${res.newBadge.label} · ${res.newElo.toLocaleString()} ELO (${sign}${res.delta})`;
+      dom.vsEloDeltaBadge.classList.remove('hidden');
+
+      if (res.promoted) {
+        dom.vsPromotionBanner.textContent = `🏆 ${t('rankedPromoted', { rank: res.newBadge.label })}`;
+        dom.vsPromotionBanner.classList.remove('hidden', 'demoted');
+        launchConfetti(true);
+      } else if (res.demoted) {
+        dom.vsPromotionBanner.textContent = t('rankedDemoted', { rank: res.newBadge.label });
+        dom.vsPromotionBanner.classList.add('demoted');
+        dom.vsPromotionBanner.classList.remove('hidden');
+      }
+
+      accountService.recordRankedMatch({
+        roomCode: rs.code,
+        region: rs.config?.region || 'all',
+        myScore: me.score || 0,
+        oppAccountId: opp?.accountId || null,
+        oppName: opp?.name || 'Opponent',
+        oppAvatar: opp?.avatar || '⚡',
+        oppElo: opp?.elo || 1000,
+        oppScore: opp?.score || 0,
+        outcome,
+        eloBefore: res.oldElo,
+        eloDelta: res.delta,
+        roundsCount: rs.totalRounds || 7,
+        forfeit: Boolean(rs.forfeitWinnerId),
+        isHost: onlineRoom.isHost,
+      });
+      triggerCloudSync(true);
+      updateRankPill();
+    } else {
+      const avgOppElo = opps.reduce((s, o) => s + (o.elo || 1000), 0) / Math.max(1, opps.length);
+      const res = recordVersusOutcome({ outcome, opponentElo: avgOppElo });
+      const sign = res.delta >= 0 ? '+' : '';
+      dom.vsEloDeltaBadge.textContent = t('vsEloChange', { elo: res.newElo, delta: `${sign}${res.delta}` });
+      dom.vsEloDeltaBadge.classList.remove('hidden');
+      triggerCloudSync();
+      updateRankPill();
+    }
   }
 
-  dom.vsFinishedEyebrow.textContent = `${rs.code} · ${rs.totalRounds} ROUNDS`;
-  if (me && ranked[0]?.id === me.id && !isTie) {
+  dom.vsFinishedEyebrow.textContent = isRanked
+    ? `⚔ RANKED 1v1 · ${rs.code}${rs.forfeitWinnerId ? ' · WO' : ` · ${rs.totalRounds} ROUNDS`}`
+    : `${rs.code} · ${rs.totalRounds} ROUNDS`;
+
+  if (me && ((rs.forfeitWinnerId && rs.forfeitWinnerId === me.id) || (ranked[0]?.id === me.id && !isTie))) {
     dom.vsFinishedTitle.textContent = t('vsYouWonMatch');
     launchConfetti(true);
   } else if (isTie) {
@@ -2603,13 +2849,18 @@ function renderOnlineFinishedPodium(rs) {
   } else {
     dom.vsFinishedTitle.textContent = t('vsYouLostMatch');
   }
-  dom.vsFinishedSubtitle.textContent = `🏆 ${ranked[0]?.avatar || ''} ${ranked[0]?.name || ''} — ${topScore.toLocaleString()} ${t('pts')}`;
+
+  dom.vsFinishedSubtitle.textContent =
+    rs.forfeitWinnerId && me && rs.forfeitWinnerId === me.id
+      ? t('rankedForfeitWin')
+      : `🏆 ${ranked[0]?.avatar || ''} ${ranked[0]?.name || ''} — ${topScore.toLocaleString()} ${t('pts')}`;
 
   renderPodiumColumns(dom.vsPodiumStage, ranked);
   renderFinalStandingsList(dom.vsFinalStandings, ranked);
   renderMatchHistoryRecap(dom.vsMatchHistoryList, rs.roundHistory);
 
-  dom.vsRematchBtn.classList.toggle('hidden', !onlineRoom.isHost);
+  dom.vsRematchBtn.dataset.rematchType = 'online';
+  dom.vsRematchBtn.classList.toggle('hidden', !onlineRoom.isHost || Boolean(rs.forfeitWinnerId));
   dom.vsRematchBtn.textContent = t('vsRematchBtn');
 }
 
@@ -2883,6 +3134,7 @@ function finishAiMatch() {
   const outcome =
     state.aiMeScore > state.aiOppScore ? 'win' : state.aiMeScore < state.aiOppScore ? 'loss' : 'draw';
   const eloRes = recordVersusOutcome({ outcome, opponentElo: opp.elo });
+  triggerCloudSync();
   updateRankPill();
 
   const ranked = [
@@ -2892,10 +3144,12 @@ function finishAiMatch() {
 
   state.mode = 'versus';
   dom.vsSubTabsWrap.classList.add('hidden');
+  dom.rankedArenaBox.classList.add('hidden');
   dom.onlineLandingBox.classList.add('hidden');
   dom.onlineLobbyBox.classList.add('hidden');
   dom.aiRivalBox.classList.add('hidden');
   dom.localPartyBox.classList.add('hidden');
+  dom.vsPromotionBanner.classList.add('hidden');
   dom.vsFinishedBox.classList.remove('hidden');
 
   dom.vsFinishedEyebrow.textContent = `1v1 VS ${opp.name.toUpperCase()}`;
@@ -2973,6 +3227,526 @@ function renderMatchHistoryRecap(container, list) {
 }
 
 // ============================================================================
+// ACCOUNT, CROSS-DEVICE CLOUD SYNC & OFFICIAL PVP RANKED ARENA CONTROLLER
+// ============================================================================
+
+function buildSyncPayload() {
+  return {
+    avatar: accountService.user?.avatar || profile.avatar || '🎧',
+    stats: loadStats(),
+    settings: { ...settings },
+    kmodePlaylists: kmodeLibrary.getAll(),
+  };
+}
+
+function triggerCloudSync(immediate = false) {
+  if (state.isHydratingAccount || !accountService.isLoggedIn()) return;
+  if (immediate) {
+    accountService.syncNow(buildSyncPayload()).catch(() => {});
+  } else {
+    accountService.scheduleSync(() => buildSyncPayload(), 1100);
+  }
+}
+
+async function applyRestoredAccountState(restored) {
+  if (!restored) return;
+  state.isHydratingAccount = true;
+  try {
+    hydrateLocalFromCloud({
+      stats: restored.stats,
+      settings: restored.settings,
+      profile: restored.user,
+    });
+    Object.assign(settings, loadSettings());
+    Object.assign(profile, loadProfile());
+
+    if (Array.isArray(restored.kmodePlaylists) && restored.kmodePlaylists.length) {
+      await kmodeLibrary.mergeFromCloud(restored.kmodePlaylists);
+    }
+    applySettingsToDom();
+    renderProfilePicker();
+    updateRankPill();
+    updateAccountHeaderUI();
+    syncKModeRegionOptions();
+    if (!dom.versusView.classList.contains('hidden') && state.vsSubTab === 'ranked') {
+      renderRankedArena();
+    }
+  } finally {
+    state.isHydratingAccount = false;
+  }
+}
+
+function updateAccountHeaderUI() {
+  if (!dom.accountHeaderBtn) return;
+  const user = accountService.user;
+  const isCloud = accountService.mode === 'cloud';
+  dom.accountHeaderBtn.classList.toggle('logged-in', Boolean(user));
+  dom.accHeaderDot.classList.toggle('hidden', !user);
+  dom.accHeaderDot.classList.toggle('cloud', isCloud);
+  dom.accHeaderAvatar.textContent = user ? user.avatar || '🎧' : '👤';
+  dom.accHeaderLabel.textContent = user ? `@${user.username}` : t('accLoginBtn');
+}
+
+function mapAuthError(err) {
+  const code = String(err?.message || '');
+  if (code === 'ERR_USER_LEN') return t('accErrUserLen');
+  if (code === 'ERR_USER_CHARS') return t('accErrUserChars');
+  if (code === 'ERR_PASS_LEN') return t('accErrPassLen');
+  if (code === 'ERR_USER_TAKEN') return t('accErrUserTaken');
+  if (code === 'ERR_BAD_CREDS') return t('accErrBadCreds');
+  if (code === 'ERR_CONFIRM_EMAIL_ON') return t('accErrConfirmEmail');
+  return code || t('accErrBadCreds');
+}
+
+function openAccountModal(defaultTab = null) {
+  if (defaultTab) state.accAuthTab = defaultTab;
+  renderAccountModal();
+  openModal('accountModal');
+  if (!accountService.isLoggedIn()) {
+    setTimeout(() => dom.accUsernameInput?.focus(), 60);
+  }
+}
+
+function renderAccountAvatarPickers() {
+  if (dom.accAvatarPicker) {
+    dom.accAvatarPicker.innerHTML = '';
+    AVATAR_OPTIONS.forEach((em) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `avatar-opt ${state.accRegisterAvatar === em ? 'active' : ''}`;
+      btn.textContent = em;
+      btn.addEventListener('click', () => {
+        state.accRegisterAvatar = em;
+        audioEngine.playSfx('tick');
+        renderAccountAvatarPickers();
+      });
+      dom.accAvatarPicker.appendChild(btn);
+    });
+  }
+
+  if (dom.accProfAvatarPicker && accountService.isLoggedIn()) {
+    const activeAv = accountService.user.avatar || profile.avatar || '🎧';
+    dom.accProfAvatarPicker.innerHTML = '';
+    AVATAR_OPTIONS.forEach((em) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `avatar-opt ${activeAv === em ? 'active' : ''}`;
+      btn.textContent = em;
+      btn.addEventListener('click', () => {
+        accountService.user.avatar = em;
+        profile.avatar = em;
+        saveProfile(profile);
+        audioEngine.playSfx('tick');
+        dom.accProfAvatar.textContent = em;
+        updateAccountHeaderUI();
+        renderProfilePicker();
+        renderAccountAvatarPickers();
+        triggerCloudSync(true);
+      });
+      dom.accProfAvatarPicker.appendChild(btn);
+    });
+  }
+}
+
+function renderAccountModal() {
+  if (!dom.accountModal) return;
+  const isCloud = accountService.mode === 'cloud';
+  const loggedIn = accountService.isLoggedIn();
+
+  dom.accCloudModeBadge.textContent = isCloud ? t('accCloudBadgeOn') : t('accCloudBadgeLocal');
+  dom.accModeSubtitle.textContent = isCloud ? t('accSubCloud') : t('accSubLocal');
+
+  dom.accAuthView.classList.toggle('hidden', loggedIn);
+  dom.accProfileView.classList.toggle('hidden', !loggedIn);
+
+  if (!loggedIn) {
+    syncSegGroup(dom.accAuthTabs, 'authtab', state.accAuthTab);
+    const isReg = state.accAuthTab === 'register';
+    dom.accRegisterAvatarRow.classList.toggle('hidden', !isReg);
+    dom.accPasswordInput.autocomplete = isReg ? 'new-password' : 'current-password';
+    dom.accAuthSubmitBtn.textContent = isReg ? t('accSubmitRegister') : t('accSubmitLogin');
+    dom.accAuthStatus.textContent = '';
+    dom.accAuthStatus.classList.remove('error');
+  } else {
+    const user = accountService.user;
+    const stats = loadStats();
+    const badge = getRankBadge(stats.rankedElo || 1000);
+    dom.accProfAvatar.textContent = user.avatar || '🎧';
+    dom.accProfUsername.textContent = `@${user.username}`;
+    dom.accProfRankLine.textContent = `${badge.icon} ${badge.label} · ${(stats.rankedElo || 1000).toLocaleString()} ELO`;
+  }
+
+  renderAccountAvatarPickers();
+
+  const cfg = getActiveSupabaseConfig();
+  dom.accCloudUrlInput.value = cfg.url || '';
+  dom.accCloudKeyInput.value = cfg.anonKey || '';
+  dom.accCloudDisconnectBtn.classList.toggle('hidden', !isCloud);
+  dom.accCloudStatus.textContent = '';
+  dom.accCloudStatus.classList.remove('error');
+}
+
+async function handleAccountAuthSubmit() {
+  const username = dom.accUsernameInput.value.trim();
+  const password = dom.accPasswordInput.value;
+  dom.accAuthSubmitBtn.disabled = true;
+  dom.accAuthStatus.classList.remove('error');
+  dom.accAuthStatus.textContent = '';
+
+  try {
+    if (state.accAuthTab === 'register') {
+      const res = await accountService.signUp({
+        username,
+        password,
+        avatar: state.accRegisterAvatar || '🎧',
+        stats: loadStats(),
+        settings: { ...settings },
+        kmodePlaylists: kmodeLibrary.getAll(),
+      });
+      profile.name = res.user.username;
+      profile.avatar = res.user.avatar;
+      saveProfile(profile);
+      showToast(t('accCreatedToast', { user: res.user.username }), 'success');
+    } else {
+      const restored = await accountService.signIn({ username, password });
+      await applyRestoredAccountState(restored);
+      showToast(t('accWelcomeBack', { user: restored.user.username }), 'success');
+    }
+
+    dom.accPasswordInput.value = '';
+    updateAccountHeaderUI();
+    renderProfilePicker();
+    updateRankPill();
+    if (!dom.versusView.classList.contains('hidden') && state.vsSubTab === 'ranked') {
+      renderRankedArena();
+    }
+    closeModal('accountModal');
+  } catch (err) {
+    dom.accAuthStatus.classList.add('error');
+    dom.accAuthStatus.textContent = mapAuthError(err);
+  } finally {
+    dom.accAuthSubmitBtn.disabled = false;
+  }
+}
+
+async function handleCloudConfigSubmit() {
+  const url = dom.accCloudUrlInput.value.trim();
+  const key = dom.accCloudKeyInput.value.trim();
+  if (!url || !key) {
+    dom.accCloudStatus.classList.add('error');
+    dom.accCloudStatus.textContent = 'URL & Anon Key required.';
+    return;
+  }
+
+  dom.accCloudSaveBtn.disabled = true;
+  dom.accCloudStatus.classList.remove('error');
+  dom.accCloudStatus.textContent = '...';
+  try {
+    const res = await accountService.configureSupabase(url, key);
+    if (res.restored) {
+      await applyRestoredAccountState(res.restored);
+    }
+    showToast(t('accCloudConnectedToast'), 'success');
+    updateAccountHeaderUI();
+    renderAccountModal();
+    if (!dom.versusView.classList.contains('hidden') && state.vsSubTab === 'ranked') {
+      renderRankedArena();
+    }
+  } catch (err) {
+    dom.accCloudStatus.classList.add('error');
+    dom.accCloudStatus.textContent = err?.message || 'Supabase connection failed';
+  } finally {
+    dom.accCloudSaveBtn.disabled = false;
+  }
+}
+
+function setRankedQueueUI(active) {
+  dom.rankedQueueRadar?.classList.toggle('hidden', !active);
+  dom.rankedPlayGrid?.classList.toggle('hidden', active);
+}
+
+function renderRankedArena() {
+  if (!dom.rankedArenaBox) return;
+  const loggedIn = accountService.isLoggedIn();
+  dom.rankedLoginStrip.classList.toggle('hidden', loggedIn);
+
+  const stats = loadStats();
+  const elo = stats.rankedElo || 1000;
+  const badge = getRankBadge(elo);
+
+  dom.rankedTierEmblem.textContent = badge.icon;
+  dom.rankedTierEmblem.style.borderColor = badge.color;
+  dom.rankedTierName.textContent = badge.label;
+  dom.rankedEloNum.textContent = `${elo.toLocaleString()} ELO`;
+  dom.rankedProgressFill.style.width = `${badge.progressPct}%`;
+  dom.rankedNextText.textContent =
+    badge.nextTierLabel === 'MAX'
+      ? t('rankedMaxRank')
+      : t('rankedNextDiv', { elo: badge.eloToNext, next: badge.nextTierLabel });
+
+  const played = stats.placementPlayed || 0;
+  if (played < 5) {
+    dom.rankedMetaChip.textContent = t('rankedPlacementBadge', { done: played });
+  } else if ((stats.rankedStreak || 0) >= 2) {
+    dom.rankedMetaChip.textContent = t('rankedStreakBadge', { n: stats.rankedStreak });
+  } else {
+    dom.rankedMetaChip.textContent = `${badge.icon} ${badge.label}`;
+  }
+
+  const totalMatches = (stats.rankedWins || 0) + (stats.rankedLosses || 0) + (stats.rankedDraws || 0);
+  const wr = totalMatches ? Math.round(((stats.rankedWins || 0) / totalMatches) * 100) : 0;
+  dom.rankedPeakVal.textContent = (stats.rankedPeakElo || elo).toLocaleString();
+  dom.rankedWinRateVal.textContent = `${wr}%`;
+  dom.rankedRecordVal.textContent = `${stats.rankedWins || 0}W-${stats.rankedLosses || 0}L${
+    stats.rankedDraws ? `-${stats.rankedDraws}D` : ''
+  }`;
+
+  setRankedQueueUI(rankedMatchmaker.isSearching());
+  dom.rankedQueueNotice.textContent = '';
+  dom.rankedQueueNotice.classList.remove('error');
+  dom.rankedConnectStatus.textContent = '';
+  dom.rankedConnectStatus.classList.remove('error');
+
+  syncSegGroup(dom.rankedBoardTabs, 'rboard', state.rankedBoardTab);
+  dom.rankedLeaderboardList.classList.toggle('hidden', state.rankedBoardTab !== 'leaderboard');
+  dom.rankedHistoryList.classList.toggle('hidden', state.rankedBoardTab !== 'history');
+
+  if (state.rankedBoardTab === 'leaderboard') {
+    renderRankedLeaderboard();
+  } else {
+    renderRankedHistory();
+  }
+}
+
+async function renderRankedLeaderboard() {
+  if (!dom.rankedLeaderboardList) return;
+  const { rows } = await accountService.fetchGlobalLeaderboard(50);
+  dom.rankedLeaderboardList.innerHTML = '';
+
+  if (!rows.length) {
+    const li = document.createElement('li');
+    li.className = 'lb-empty';
+    li.textContent = t('rankedLbEmpty');
+    dom.rankedLeaderboardList.appendChild(li);
+    return;
+  }
+
+  rows.forEach((r, idx) => {
+    const li = document.createElement('li');
+    const isMe = Boolean(accountService.user && r.id === accountService.user.id);
+    const badge = getRankBadge(r.ranked_elo || 1000);
+    const rankDisplay = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`;
+    li.className = `lb-row ranked-lb-row ${isMe ? 'me' : ''}`;
+    li.innerHTML = `
+      <div class="lb-left">
+        <span class="lb-rank">${rankDisplay}</span>
+        <span>${escapeHtml(r.avatar || '🎧')}</span>
+        <strong>@${escapeHtml(r.username)}</strong>
+        <span class="ranked-lb-tier" style="color:${badge.color}">${badge.icon} ${escapeHtml(badge.label)}</span>
+      </div>
+      <div class="lb-left">
+        <span class="ranked-lb-wl">${r.ranked_wins || 0}W-${r.ranked_losses || 0}L</span>
+        <span class="lb-score">${Number(r.ranked_elo || 1000).toLocaleString()} ELO</span>
+      </div>
+    `;
+    dom.rankedLeaderboardList.appendChild(li);
+  });
+}
+
+async function renderRankedHistory() {
+  if (!dom.rankedHistoryList) return;
+  const items = await accountService.fetchRecentMatches(15);
+  dom.rankedHistoryList.innerHTML = '';
+
+  if (!items.length) {
+    const div = document.createElement('div');
+    div.className = 'lb-empty';
+    div.textContent = t('rankedHistoryEmpty');
+    dom.rankedHistoryList.appendChild(div);
+    return;
+  }
+
+  items.forEach((m) => {
+    const div = document.createElement('div');
+    div.className = 'breakdown-item';
+    const outcomeCls = m.outcome === 'win' ? 'win' : m.outcome === 'loss' ? 'loss' : 'draw';
+    const sign = m.eloDelta >= 0 ? '+' : '';
+    const tag = `${m.outcome.toUpperCase()}${m.forfeit ? ' WO' : ''} ${sign}${m.eloDelta}`;
+    div.innerHTML = `
+      <div class="breakdown-left">
+        <span class="lp-avatar">${escapeHtml(m.oppAvatar || '⚡')}</span>
+        <div class="breakdown-song">
+          <strong>vs ${escapeHtml(m.oppName || 'Opponent')}</strong>
+          <span>${m.myScore.toLocaleString()} — ${m.oppScore.toLocaleString()} ${t('pts')} · ${escapeHtml(m.roomCode || 'RANKED')}</span>
+        </div>
+      </div>
+      <span class="ranked-hist-badge ${outcomeCls}">${escapeHtml(tag)}</span>
+    `;
+    dom.rankedHistoryList.appendChild(div);
+  });
+}
+
+async function launchOfficialRankedMatch(rs) {
+  if (!onlineRoom.isHost || !rs) return;
+  const cfg = rs.config;
+  dom.startOnlineMatchBtn.disabled = true;
+  try {
+    if (!String(cfg.region).startsWith('kmode:')) {
+      await infinitePool.ensureForFilters({ region: cfg.region, difficulty: 'all' }, cfg.rounds * 2);
+    }
+    const tracks = pickRandomTrackList(cfg.rounds, { region: cfg.region, difficulty: 'all' });
+    onlineRoom.startMatch(tracks);
+  } finally {
+    state.rankedAutoStarting = false;
+    dom.startOnlineMatchBtn.disabled = false;
+  }
+}
+
+async function startRankedQueue() {
+  audioEngine.playSfx('tick');
+  if (accountService.mode !== 'cloud' || !accountService.client) {
+    dom.rankedQueueNotice.classList.remove('error');
+    dom.rankedQueueNotice.textContent = t('rankedNeedCloudQueue');
+    showToast(t('rankedNeedCloudQueue'), 'warn');
+    return;
+  }
+
+  const me = getPlayerProfile();
+  const stats = loadStats();
+  const region = dom.rankedRegionSelect?.value || 'all';
+  dom.rankedQueueNotice.textContent = '';
+  dom.rankedQueueNotice.classList.remove('error');
+
+  rankedMatchmaker.onUpdate = ({ queueCount, elapsedSec, eloRange }) => {
+    dom.rankedQueueSub.textContent = t('rankedSearchingSub', {
+      count: queueCount,
+      range: eloRange,
+      sec: elapsedSec,
+    });
+  };
+
+  rankedMatchmaker.onMatched = async ({ role, roomCode, opponent }) => {
+    setRankedQueueUI(false);
+    showToast(t('rankedMatchFound', { name: opponent.name, elo: opponent.elo }), 'success');
+    if (role === 'guest') {
+      await joinDirectRankedRoom(roomCode);
+    }
+  };
+
+  rankedMatchmaker.onError = (err) => {
+    setRankedQueueUI(false);
+    dom.rankedQueueNotice.classList.add('error');
+    dom.rankedQueueNotice.textContent = err?.message || t('vsJoinErr');
+  };
+
+  setRankedQueueUI(true);
+  dom.rankedQueueSub.textContent = t('rankedSearchingSub', { count: 1, range: '±180', sec: 0 });
+
+  try {
+    await rankedMatchmaker.start({
+      region,
+      userId: me.accountId || `guest_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      username: me.name,
+      avatar: me.avatar,
+      elo: stats.rankedElo || 1000,
+      createHostRoom: async (reg) => {
+        const rs = await onlineRoom.createRoom({
+          profile: me,
+          elo: stats.rankedElo || 1000,
+          accountId: me.accountId,
+          config: {
+            ranked: true,
+            autoStartOnPair: true,
+            format: 'duel',
+            ruleset: 'race',
+            rounds: 7,
+            roundSeconds: 25,
+            region: reg,
+            difficulty: 'all',
+            easySearch: settings.easySearch,
+          },
+        });
+        return rs.code;
+      },
+    });
+  } catch (err) {
+    setRankedQueueUI(false);
+    dom.rankedQueueNotice.classList.add('error');
+    dom.rankedQueueNotice.textContent = err?.message || t('vsJoinErr');
+  }
+}
+
+async function createDirectRankedRoom() {
+  audioEngine.playSfx('tick');
+  rankedMatchmaker.cancel();
+  setRankedQueueUI(false);
+  dom.rankedCreateDirectBtn.disabled = true;
+  dom.rankedConnectStatus.classList.remove('error');
+  dom.rankedConnectStatus.textContent = t('vsCreating');
+
+  try {
+    const me = getPlayerProfile();
+    const stats = loadStats();
+    const region = dom.rankedRegionSelect?.value || 'all';
+    await onlineRoom.createRoom({
+      profile: me,
+      elo: stats.rankedElo || 1000,
+      accountId: me.accountId,
+      config: {
+        ranked: true,
+        autoStartOnPair: false,
+        format: 'duel',
+        ruleset: 'race',
+        rounds: 7,
+        roundSeconds: 25,
+        region,
+        difficulty: 'all',
+        easySearch: settings.easySearch,
+      },
+    });
+    dom.rankedConnectStatus.textContent = '';
+  } catch (err) {
+    dom.rankedConnectStatus.classList.add('error');
+    dom.rankedConnectStatus.textContent = err?.message || t('vsJoinErr');
+  } finally {
+    dom.rankedCreateDirectBtn.disabled = false;
+  }
+}
+
+async function joinDirectRankedRoom(rawCode) {
+  const clean = sanitizeRoomCode(rawCode);
+  if (clean.length < 4) {
+    dom.rankedConnectStatus.classList.add('error');
+    dom.rankedConnectStatus.textContent = t('vsJoinErr');
+    return;
+  }
+  audioEngine.playSfx('tick');
+  rankedMatchmaker.cancel();
+  setRankedQueueUI(false);
+  dom.rankedJoinBtn.disabled = true;
+  dom.rankedConnectStatus.classList.remove('error');
+  dom.rankedConnectStatus.textContent = t('vsJoining');
+
+  try {
+    const me = getPlayerProfile();
+    const stats = loadStats();
+    await onlineRoom.joinRoom({
+      code: clean,
+      profile: me,
+      elo: stats.rankedElo || 1000,
+      accountId: me.accountId,
+    });
+    dom.rankedConnectStatus.textContent = '';
+    dom.rankedJoinInput.value = '';
+  } catch (err) {
+    dom.rankedConnectStatus.classList.add('error');
+    dom.rankedConnectStatus.textContent = err?.message || t('vsJoinErr');
+  } finally {
+    dom.rankedJoinBtn.disabled = false;
+  }
+}
+
+// ============================================================================
 // Versus Hub Rendering & Navigation
 // ============================================================================
 
@@ -2982,6 +3756,10 @@ function renderVersusHub() {
     return;
   }
 
+  if (state.vsSubTab !== 'ranked' && rankedMatchmaker.isSearching()) {
+    rankedMatchmaker.cancel();
+  }
+
   dom.vsSubTabsWrap.classList.remove('hidden');
   dom.onlineLobbyBox.classList.add('hidden');
   dom.vsFinishedBox.classList.add('hidden');
@@ -2989,12 +3767,17 @@ function renderVersusHub() {
   dom.onlineConnectStatus.classList.remove('error');
 
   syncSegGroup(dom.vsSubTabs, 'vstab', state.vsSubTab);
-  dom.vsProfileStrip.classList.toggle('hidden', state.vsSubTab === 'local');
+  dom.vsProfileStrip.classList.toggle(
+    'hidden',
+    state.vsSubTab === 'local' || (state.vsSubTab === 'ranked' && accountService.isLoggedIn())
+  );
+  dom.rankedArenaBox.classList.toggle('hidden', state.vsSubTab !== 'ranked');
   dom.onlineLandingBox.classList.toggle('hidden', state.vsSubTab !== 'online');
   dom.aiRivalBox.classList.toggle('hidden', state.vsSubTab !== 'ai');
   dom.localPartyBox.classList.toggle('hidden', state.vsSubTab !== 'local');
 
   renderProfilePicker();
+  if (state.vsSubTab === 'ranked') renderRankedArena();
   if (state.vsSubTab === 'local') renderPartySetup();
   requestAnimationFrame(() => vsTabGlider?.measure());
 }
@@ -3040,6 +3823,9 @@ function switchMode(newMode) {
   audioEngine.stop();
   aiRival.stop();
   clearTimeout(state.aiTimerHandle);
+  if (newMode !== 'versus' && rankedMatchmaker.isSearching()) {
+    rankedMatchmaker.cancel();
+  }
   audioEngine.playSfx('tick');
 
   // If leaving an active online match to another tab, leave cleanly
@@ -3181,7 +3967,7 @@ function updateHud() {
   } else if (state.mode === 'online_vs' && onlineRoom.state) {
     const rs = onlineRoom.state;
     const me = onlineRoom.getMe();
-    dom.hudModePill.textContent = `ROOM ${rs.code}`;
+    dom.hudModePill.textContent = rs.config?.ranked ? `⚔ RANKED · ${rs.code}` : `ROOM ${rs.code}`;
     dom.hudPrimaryLabel.textContent = t('roundLabel');
     dom.hudPrimaryVal.textContent = `${rs.roundIndex + 1}/${rs.totalRounds}`;
     animateScoreValue(me?.score || 0);
@@ -4414,6 +5200,16 @@ function hideSuggestions() {
 // ============================================================================
 
 async function checkIncomingHash() {
+  const rankedCode = extractRankedCodeFromHash(window.location.hash);
+  if (rankedCode) {
+    state.vsSubTab = 'ranked';
+    switchMode('versus');
+    dom.rankedJoinInput.value = rankedCode;
+    dom.rankedJoinInput.focus();
+    showToast(`⚔ Ranked ${rankedCode}`, 'success');
+    return true;
+  }
+
   const roomCode = extractRoomCodeFromHash(window.location.hash);
   if (roomCode) {
     state.vsSubTab = 'online';
@@ -4503,6 +5299,7 @@ function renderStageToggles() {
       next[idx] = !next[idx];
       settings.enabledStages = next;
       saveSettings(settings);
+      triggerCloudSync();
       audioEngine.playSfx('tick');
       renderStageToggles();
       renderTimelineAxis();
@@ -4522,14 +5319,17 @@ function renderStageToggles() {
 
 function renderStatsModal() {
   const stats = loadStats();
-  const rank = getRankBadge(stats.vsElo);
+  const elo = stats.rankedElo ?? stats.vsElo ?? 1000;
+  const rank = getRankBadge(elo);
   const winRate = stats.played ? Math.round((stats.won / stats.played) * 100) : 0;
   const instantRate = stats.won ? Math.round(((stats.stageWins[0] || 0) / stats.won) * 100) : 0;
 
   dom.stRankIcon.textContent = rank.icon;
   dom.stRankName.textContent = rank.label;
-  dom.stVsRecordText.textContent = `VS: ${stats.vsWins}W - ${stats.vsLosses}L${stats.vsDraws ? ` - ${stats.vsDraws}D` : ''}`;
-  dom.stVsElo.textContent = String(stats.vsElo);
+  dom.stVsRecordText.textContent = `Ranked: ${stats.rankedWins || 0}W - ${stats.rankedLosses || 0}L${
+    stats.rankedDraws ? ` - ${stats.rankedDraws}D` : ''
+  } · VS: ${stats.vsWins}W - ${stats.vsLosses}L`;
+  dom.stVsElo.textContent = elo.toLocaleString();
 
   dom.stPlayed.textContent = String(stats.played);
   dom.stWinRate.textContent = `${winRate}%`;
@@ -4908,8 +5708,10 @@ function bindEvents() {
       const stats = loadStats();
       await onlineRoom.createRoom({
         profile: p,
-        elo: stats.vsElo,
+        elo: stats.rankedElo ?? stats.vsElo ?? 1000,
+        accountId: p.accountId,
         config: {
+          ranked: false,
           format: state.vsSelectedFormat,
           ruleset: 'race',
           rounds: 5,
@@ -4943,7 +5745,12 @@ function bindEvents() {
     try {
       const p = getPlayerProfile();
       const stats = loadStats();
-      await onlineRoom.joinRoom({ code: clean, profile: p, elo: stats.vsElo });
+      await onlineRoom.joinRoom({
+        code: clean,
+        profile: p,
+        elo: stats.rankedElo ?? stats.vsElo ?? 1000,
+        accountId: p.accountId,
+      });
       dom.onlineConnectStatus.textContent = '';
     } catch (err) {
       dom.onlineConnectStatus.classList.add('error');
@@ -4956,7 +5763,10 @@ function bindEvents() {
   // Online Lobby Controls
   dom.copyRoomLinkBtn.addEventListener('click', async () => {
     if (!onlineRoom.roomCode) return;
-    await copyText(buildRoomInviteLink(onlineRoom.roomCode));
+    const url = onlineRoom.state?.config?.ranked
+      ? buildRankedInviteLink(onlineRoom.roomCode)
+      : buildRoomInviteLink(onlineRoom.roomCode);
+    await copyText(url);
     showToast(t('vsCopiedInvite'), 'success');
   });
   dom.copyRoomCodeBtn.addEventListener('click', async () => {
@@ -4971,13 +5781,13 @@ function bindEvents() {
 
   dom.lobbyRulesetGrid.addEventListener('click', (e) => {
     const card = e.target.closest('.ruleset-card');
-    if (!card || !onlineRoom.isHost) return;
+    if (!card || !onlineRoom.isHost || onlineRoom.state?.config?.ranked) return;
     audioEngine.playSfx('tick');
     onlineRoom.updateConfig({ ruleset: card.dataset.ruleset });
   });
 
   const syncHostConfig = () => {
-    if (!onlineRoom.isHost) return;
+    if (!onlineRoom.isHost || onlineRoom.state?.config?.ranked) return;
     onlineRoom.updateConfig({
       rounds: Number(dom.vsRoundsSelect.value || 5),
       roundSeconds: Number(dom.vsTimerSelect.value || 30),
@@ -4992,8 +5802,13 @@ function bindEvents() {
 
   dom.startOnlineMatchBtn.addEventListener('click', async () => {
     if (!onlineRoom.isHost || !onlineRoom.state) return;
-    audioEngine.playSfx('tick');
     const cfg = onlineRoom.state.config;
+    const connectedCount = onlineRoom.state.players.filter((p) => p.connected).length;
+    if (cfg.ranked && connectedCount < 2) {
+      showToast(t('vsNeedMorePlayers'), 'warn');
+      return;
+    }
+    audioEngine.playSfx('tick');
     dom.startOnlineMatchBtn.disabled = true;
     try {
       if (!String(cfg.region).startsWith('kmode:')) {
@@ -5113,6 +5928,7 @@ function bindEvents() {
     if (!btn) return;
     settings.spotlight = btn.dataset.spotlight;
     saveSettings(settings);
+    triggerCloudSync();
     audioEngine.playSfx('tick');
     applySettingsToDom();
   });
@@ -5121,6 +5937,7 @@ function bindEvents() {
     if (!btn) return;
     settings.layout = btn.dataset.layout;
     saveSettings(settings);
+    triggerCloudSync();
     audioEngine.playSfx('tick');
     applySettingsToDom();
   });
@@ -5129,6 +5946,7 @@ function bindEvents() {
     if (!btn) return;
     settings.style = btn.dataset.style;
     saveSettings(settings);
+    triggerCloudSync();
     audioEngine.playSfx('tick');
     applySettingsToDom();
   });
@@ -5137,6 +5955,7 @@ function bindEvents() {
     if (!btn) return;
     settings.theme = btn.dataset.theme;
     saveSettings(settings);
+    triggerCloudSync();
     audioEngine.playSfx('tick');
     applySettingsToDom();
   });
@@ -5145,22 +5964,26 @@ function bindEvents() {
     if (!btn) return;
     settings.perfMode = btn.dataset.perf;
     saveSettings(settings);
+    triggerCloudSync();
     audioEngine.playSfx('tick');
     applySettingsToDom();
   });
   dom.sfxToggle.addEventListener('change', () => {
     settings.sfx = dom.sfxToggle.checked;
     saveSettings(settings);
+    triggerCloudSync();
     applySettingsToDom();
     if (settings.sfx) audioEngine.playSfx('tick');
   });
   dom.easySearchToggle.addEventListener('change', () => {
     settings.easySearch = dom.easySearchToggle.checked;
     saveSettings(settings);
+    triggerCloudSync();
   });
   dom.fpsToggle.addEventListener('change', () => {
     settings.showFps = dom.fpsToggle.checked;
     saveSettings(settings);
+    triggerCloudSync();
     applySettingsToDom();
   });
 
@@ -5170,6 +5993,7 @@ function bindEvents() {
       updateDailyNavDot();
       updateRankPill();
       renderStatsModal();
+      triggerCloudSync(true);
       showToast('✓', 'success');
     }
   });
@@ -5334,6 +6158,102 @@ function bindEvents() {
   dom.kmodeSaveOnlyBtn?.addEventListener('click', () => saveKModeDraft(false));
   dom.kmodeSaveAndPlayBtn?.addEventListener('click', () => saveKModeDraft(true));
 
+  // ==========================================================================
+  // Account Modal & Official PvP Ranked Arena Events
+  // ==========================================================================
+
+  dom.accountHeaderBtn?.addEventListener('click', () => openAccountModal());
+  dom.rankedOpenAccountBtn?.addEventListener('click', () => openAccountModal('register'));
+
+  dom.accAuthTabs?.addEventListener('click', (e) => {
+    const btn = e.target.closest('.seg-btn');
+    if (!btn) return;
+    audioEngine.playSfx('tick');
+    state.accAuthTab = btn.dataset.authtab;
+    renderAccountModal();
+  });
+
+  dom.accAuthForm?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    handleAccountAuthSubmit();
+  });
+
+  dom.accSyncNowBtn?.addEventListener('click', async () => {
+    audioEngine.playSfx('tick');
+    dom.accSyncNowBtn.disabled = true;
+    try {
+      await accountService.syncNow(buildSyncPayload());
+      showToast(t('accSyncedToast'), 'success');
+      if (!dom.versusView.classList.contains('hidden') && state.vsSubTab === 'ranked') {
+        renderRankedArena();
+      }
+    } finally {
+      dom.accSyncNowBtn.disabled = false;
+    }
+  });
+
+  dom.accLogoutBtn?.addEventListener('click', async () => {
+    audioEngine.playSfx('tick');
+    rankedMatchmaker.cancel();
+    await accountService.signOut();
+    updateAccountHeaderUI();
+    renderProfilePicker();
+    renderAccountModal();
+    if (!dom.versusView.classList.contains('hidden') && state.vsSubTab === 'ranked') {
+      renderRankedArena();
+    }
+    showToast(t('accLoggedOutToast'), 'default');
+  });
+
+  dom.accCloudForm?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    handleCloudConfigSubmit();
+  });
+
+  dom.accCloudDisconnectBtn?.addEventListener('click', async () => {
+    audioEngine.playSfx('tick');
+    rankedMatchmaker.cancel();
+    await accountService.configureSupabase('', '');
+    updateAccountHeaderUI();
+    renderAccountModal();
+    if (!dom.versusView.classList.contains('hidden') && state.vsSubTab === 'ranked') {
+      renderRankedArena();
+    }
+    showToast(t('accCloudBadgeLocal'), 'default');
+  });
+
+  // Official PvP Ranked Matchmaking & Direct Ranked 1v1
+  dom.rankedFindMatchBtn?.addEventListener('click', () => startRankedQueue());
+  dom.rankedCancelQueueBtn?.addEventListener('click', () => {
+    audioEngine.playSfx('tick');
+    rankedMatchmaker.cancel();
+    setRankedQueueUI(false);
+  });
+
+  dom.rankedCreateDirectBtn?.addEventListener('click', () => createDirectRankedRoom());
+  dom.rankedJoinForm?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    joinDirectRankedRoom(dom.rankedJoinInput.value);
+  });
+
+  dom.rankedBoardTabs?.addEventListener('click', (e) => {
+    const btn = e.target.closest('.seg-btn');
+    if (!btn) return;
+    audioEngine.playSfx('tick');
+    state.rankedBoardTab = btn.dataset.rboard;
+    syncSegGroup(dom.rankedBoardTabs, 'rboard', state.rankedBoardTab);
+    dom.rankedLeaderboardList.classList.toggle('hidden', state.rankedBoardTab !== 'leaderboard');
+    dom.rankedHistoryList.classList.toggle('hidden', state.rankedBoardTab !== 'history');
+    if (state.rankedBoardTab === 'leaderboard') renderRankedLeaderboard();
+    else renderRankedHistory();
+  });
+
+  dom.rankedRefreshBtn?.addEventListener('click', () => {
+    audioEngine.playSfx('tick');
+    if (state.rankedBoardTab === 'leaderboard') renderRankedLeaderboard();
+    else renderRankedHistory();
+  });
+
   // Global Keyboard Flow: Space = Play, R = Replay, S = Skip, Any Letter = Auto-Focus Search!
   document.addEventListener('keydown', (e) => {
     const tag = document.activeElement?.tagName;
@@ -5344,6 +6264,7 @@ function bindEvents() {
       closeModal('settingsBackdrop');
       closeModal('customArtistModal');
       closeModal('kmodeEditorModal');
+      closeModal('accountModal');
       closeModal('statsModal');
       closeModal('helpModal');
       return;
@@ -5422,9 +6343,22 @@ async function init() {
     if (!dom.kmodeView.classList.contains('hidden') && !dom.kmodeHubBox.classList.contains('hidden')) {
       renderKModeHub(false);
     }
+    triggerCloudSync();
   });
   await kmodeLibrary.init();
   syncKModeRegionOptions();
+
+  accountService.subscribe(() => {
+    updateAccountHeaderUI();
+    updateRankPill();
+  });
+  const restoredAccount = await accountService.init();
+  if (restoredAccount) {
+    await applyRestoredAccountState(restoredAccount);
+  } else {
+    updateAccountHeaderUI();
+    updateRankPill();
+  }
 
   const handledHash = await checkIncomingHash();
   if (!handledHash) startUnlimitedRound(false);

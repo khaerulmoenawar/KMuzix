@@ -71,7 +71,7 @@ export function generateRoomCode() {
 export function sanitizeRoomCode(raw) {
   return String(raw || '')
     .toUpperCase()
-    .replace(/^.*#ROOM=/i, '')
+    .replace(/^.*#(?:ROOM|RANKED)=/i, '')
     .replace(/[^A-Z0-9]/g, '')
     .slice(0, 6);
 }
@@ -82,8 +82,19 @@ export function buildRoomInviteLink(code) {
   return url.toString();
 }
 
+export function buildRankedInviteLink(code) {
+  const url = new URL(window.location.href);
+  url.hash = `ranked=${code}`;
+  return url.toString();
+}
+
 export function extractRoomCodeFromHash(hashStr) {
   const m = String(hashStr || '').match(/room=([A-Za-z0-9]{4,8})/i);
+  return m ? sanitizeRoomCode(m[1]) : null;
+}
+
+export function extractRankedCodeFromHash(hashStr) {
+  const m = String(hashStr || '').match(/ranked=([A-Za-z0-9]{4,8})/i);
   return m ? sanitizeRoomCode(m[1]) : null;
 }
 
@@ -119,6 +130,30 @@ export class OnlineRoomManager {
     this.onGuessFeedback = () => {};
     this.onSystemNotice = () => {};
     this.onDisconnect = () => {};
+    this.onGuestJoined = () => {};
+
+    if (typeof window !== 'undefined') {
+      const onUnload = () => this._notifyAbruptExit();
+      window.addEventListener('pagehide', onUnload);
+      window.addEventListener('beforeunload', onUnload);
+    }
+  }
+
+  _notifyAbruptExit() {
+    if (!this.state) return;
+    if (this.isHost) {
+      this.guestConns.forEach((c) => {
+        try {
+          if (c.open) c.send({ type: 'HOST_LEAVE' });
+          c.close();
+        } catch {}
+      });
+    } else if (this.hostConn) {
+      try {
+        if (this.hostConn.open) this.hostConn.send({ type: 'PLAYER_LEAVE' });
+        this.hostConn.close();
+      } catch {}
+    }
   }
 
   isActive() {
@@ -138,9 +173,9 @@ export class OnlineRoomManager {
   }
 
   // --------------------------------------------------------------------------
-  // Host: Create Online Room
+  // Host: Create Online Room (Casual or Official PvP Ranked)
   // --------------------------------------------------------------------------
-  async createRoom({ profile, elo = 1000, config = {} }) {
+  async createRoom({ profile, elo = 1000, accountId = null, config = {} }) {
     this.leave();
     const Peer = await loadPeerJS();
     const code = generateRoomCode();
@@ -167,14 +202,17 @@ export class OnlineRoomManager {
         this.myId = id;
         this.roomCode = code;
 
+        const isRanked = Boolean(config.ranked);
         const mergedConfig = {
-          format: config.format || 'duel', // 'duel' (1v1) | 'room' (up to 16)
-          ruleset: config.ruleset || 'race', // 'race' | 'buzz' | 'knockout'
-          rounds: Number(config.rounds || 5),
-          roundSeconds: Number(config.roundSeconds || 30),
+          ranked: isRanked,
+          autoStartOnPair: Boolean(config.autoStartOnPair),
+          format: isRanked ? 'duel' : config.format || 'duel',
+          ruleset: isRanked ? 'race' : config.ruleset || 'race',
+          rounds: isRanked ? Number(config.rounds || 7) : Number(config.rounds || 5),
+          roundSeconds: isRanked ? Number(config.roundSeconds || 25) : Number(config.roundSeconds || 30),
           region: config.region || 'all',
           genre: config.genre || 'all',
-          difficulty: config.difficulty || 'all',
+          difficulty: isRanked ? 'all' : config.difficulty || 'all',
           customArtistName: config.customArtistName || null,
           easySearch: config.easySearch !== false,
         };
@@ -195,9 +233,11 @@ export class OnlineRoomManager {
           currentTrackPublic: null,
           currentTrackRevealed: null,
           roundWinnerId: null,
+          forfeitWinnerId: null,
           players: [
             this._makePlayer({
               id,
+              accountId,
               name: profile.name || 'Host',
               avatar: profile.avatar || '🎧',
               elo,
@@ -231,7 +271,7 @@ export class OnlineRoomManager {
   // --------------------------------------------------------------------------
   // Guest: Join Existing Room by 6-char Code
   // --------------------------------------------------------------------------
-  async joinRoom({ code, profile, elo = 1000 }) {
+  async joinRoom({ code, profile, elo = 1000, accountId = null }) {
     this.leave();
     const cleanCode = sanitizeRoomCode(code);
     if (cleanCode.length < 4) throw new Error('Invalid room code');
@@ -263,6 +303,7 @@ export class OnlineRoomManager {
         conn.on('open', () => {
           conn.send({
             type: 'JOIN_HELLO',
+            accountId,
             name: profile.name || 'Guest',
             avatar: profile.avatar || '🔥',
             elo,
@@ -307,16 +348,42 @@ export class OnlineRoomManager {
             this.onGuessFeedback(msg);
             return;
           }
+          if (msg?.type === 'HOST_LEAVE') {
+            handleHostDropped();
+            return;
+          }
         });
 
-        conn.on('close', () => {
+        let hostDroppedHandled = false;
+        const handleHostDropped = () => {
+          if (hostDroppedHandled) return;
+          hostDroppedHandled = true;
           if (!settled) {
             settled = true;
             clearTimeout(timeout);
             reject(new Error('Disconnected from host'));
           } else {
+            const snap = this.state ? structuredClone(this.state) : null;
+            const myPrevId = this.myId;
+            const wasMidRanked =
+              Boolean(snap?.config?.ranked) &&
+              snap.phase !== 'lobby' &&
+              snap.phase !== 'finished';
             this.leave(false);
-            this.onDisconnect('host_left');
+            this.onDisconnect(wasMidRanked ? 'ranked_host_forfeit' : 'host_left', snap, myPrevId);
+          }
+        };
+
+        conn.on('close', handleHostDropped);
+        conn.peerConnection?.addEventListener?.('iceconnectionstatechange', () => {
+          const st = conn.peerConnection?.iceConnectionState;
+          if (st === 'failed' || st === 'closed' || st === 'disconnected') {
+            setTimeout(() => {
+              const st2 = conn.peerConnection?.iceConnectionState;
+              if (!conn.open || st2 === 'failed' || st2 === 'closed' || st2 === 'disconnected') {
+                handleHostDropped();
+              }
+            }, 1200);
           }
         });
 
@@ -341,9 +408,10 @@ export class OnlineRoomManager {
     });
   }
 
-  _makePlayer({ id, name, avatar, elo, isHost, colorIdx }) {
+  _makePlayer({ id, accountId = null, name, avatar, elo, isHost, colorIdx }) {
     return {
       id,
+      accountId: accountId || null,
       name: String(name || 'Player').trim().slice(0, 18) || 'Player',
       avatar: avatar || '🎧',
       color: PLAYER_COLORS[colorIdx % PLAYER_COLORS.length],
@@ -389,12 +457,14 @@ export class OnlineRoomManager {
         const existing = this.state.players.find((p) => p.id === pid);
         if (existing) {
           existing.connected = true;
+          existing.accountId = msg.accountId || existing.accountId;
           existing.name = String(msg.name || existing.name).slice(0, 18);
           existing.avatar = msg.avatar || existing.avatar;
         } else {
           this.state.players.push(
             this._makePlayer({
               id: pid,
+              accountId: msg.accountId || null,
               name: msg.name,
               avatar: msg.avatar,
               elo: msg.elo,
@@ -404,6 +474,7 @@ export class OnlineRoomManager {
           );
         }
         this._broadcastState();
+        this.onGuestJoined(this.state);
         return;
       }
 
@@ -421,40 +492,76 @@ export class OnlineRoomManager {
         return;
       }
 
+      if (msg?.type === 'PLAYER_LEAVE') {
+        this._handleGuestDisconnect(pid);
+        return;
+      }
+
       this._processPlayerAction(pid, msg);
     });
 
-    conn.on('close', () => {
-      this.guestConns.delete(conn.peer);
-      if (!this.state) return;
-      const p = this.state.players.find((x) => x.id === conn.peer);
-      if (p) {
-        if (this.state.phase === 'lobby') {
-          this.state.players = this.state.players.filter((x) => x.id !== conn.peer);
-        } else {
-          p.connected = false;
-          if (this.state.phase === 'playing' && p.status !== 'solved') {
-            p.status = 'failed';
-            this._checkRoundCompletion();
+    conn.on('close', () => this._handleGuestDisconnect(conn.peer));
+    conn.peerConnection?.addEventListener?.('iceconnectionstatechange', () => {
+      const st = conn.peerConnection?.iceConnectionState;
+      if (st === 'failed' || st === 'closed' || st === 'disconnected') {
+        setTimeout(() => {
+          const st2 = conn.peerConnection?.iceConnectionState;
+          if (!conn.open || st2 === 'failed' || st2 === 'closed' || st2 === 'disconnected') {
+            this._handleGuestDisconnect(conn.peer);
           }
-        }
-        this._broadcastState();
+        }, 1200);
       }
     });
+  }
+
+  _handleGuestDisconnect(peerId) {
+    const conn = this.guestConns.get(peerId);
+    if (conn) {
+      this.guestConns.delete(peerId);
+      try {
+        conn.close();
+      } catch {}
+    }
+    if (!this.state) return;
+    const p = this.state.players.find((x) => x.id === peerId);
+    if (!p || !p.connected) return;
+
+    if (this.state.phase === 'lobby') {
+      this.state.players = this.state.players.filter((x) => x.id !== peerId);
+      this._broadcastState();
+    } else {
+      p.connected = false;
+      // In Official PvP Ranked, mid-match disconnect awards forfeit victory to remaining player!
+      if (this.state.config.ranked && this.state.phase !== 'finished') {
+        this.state.forfeitWinnerId = this.myId;
+        this._finishMatch();
+        return;
+      }
+      if (this.state.phase === 'playing' && p.status !== 'solved') {
+        p.status = 'failed';
+        this._checkRoundCompletion();
+      }
+      this._broadcastState();
+    }
   }
 
   _startHostHeartbeat() {
     clearInterval(this.pingIntervalHandle);
     this.pingIntervalHandle = setInterval(() => {
       if (!this.isHost || !this.state) return;
-      this.guestConns.forEach((conn) => {
-        if (conn.open) {
-          try {
-            conn.send({ type: 'ROOM_STATE', state: this.state, serverTime: Date.now() });
-          } catch {}
+      this.guestConns.forEach((conn, peerId) => {
+        const ice = conn.peerConnection?.iceConnectionState;
+        if (!conn.open || ice === 'failed' || ice === 'closed' || ice === 'disconnected') {
+          this._handleGuestDisconnect(peerId);
+          return;
+        }
+        try {
+          conn.send({ type: 'ROOM_STATE', state: this.state, serverTime: Date.now() });
+        } catch {
+          this._handleGuestDisconnect(peerId);
         }
       });
-    }, 3500);
+    }, 2000);
   }
 
   _broadcastState() {
@@ -961,29 +1068,46 @@ export class OnlineRoomManager {
   leave(notifyReset = true) {
     this._clearAllTimers();
     clearInterval(this.pingIntervalHandle);
+
+    const peerToDestroy = this.peer;
+    const connsToClose = [];
     this.guestConns.forEach((c) => {
       try {
-        c.close();
+        if (c.open) c.send({ type: 'HOST_LEAVE' });
       } catch {}
+      connsToClose.push(c);
     });
     this.guestConns.clear();
+
     if (this.hostConn) {
       try {
-        this.hostConn.close();
+        if (this.hostConn.open) this.hostConn.send({ type: 'PLAYER_LEAVE' });
       } catch {}
+      connsToClose.push(this.hostConn);
       this.hostConn = null;
     }
-    if (this.peer) {
-      try {
-        this.peer.destroy();
-      } catch {}
-      this.peer = null;
-    }
+
+    this.peer = null;
     this.isHost = false;
     this.myId = null;
     this.roomCode = null;
     this.state = null;
     this.secretTracks = [];
+
+    // Briefly allow LEAVE packet to flush over SCTP before tearing down the Peer
+    setTimeout(() => {
+      connsToClose.forEach((c) => {
+        try {
+          c.close();
+        } catch {}
+      });
+      if (peerToDestroy) {
+        try {
+          peerToDestroy.destroy();
+        } catch {}
+      }
+    }, 60);
+
     if (notifyReset) this.onStateChange(null);
   }
 }

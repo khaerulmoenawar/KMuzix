@@ -949,6 +949,25 @@ export class KModeLibrary {
     await idbPut(pl);
     this.emit();
   }
+
+  async mergeFromCloud(cloudPlaylists = []) {
+    if (!Array.isArray(cloudPlaylists) || !cloudPlaylists.length) return;
+    await this.init();
+    const map = new Map(this.playlists.map((p) => [p.id, p]));
+    for (const cp of cloudPlaylists) {
+      if (!cp || !cp.id || !Array.isArray(cp.tracks)) continue;
+      const existing = map.get(cp.id);
+      if (!existing || (cp.updatedAt || 0) >= (existing.updatedAt || 0)) {
+        const clean = { ...cp, tracks: dedupeTracks(cp.tracks) };
+        if (clean.tracks.length) {
+          map.set(clean.id, clean);
+          await idbPut(clean);
+        }
+      }
+    }
+    this.playlists = [...map.values()].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    this.emit();
+  }
 }
 
 export const kmodeLibrary = new KModeLibrary();

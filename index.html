@@ -73,6 +73,11 @@
 
       <!-- Utility Controls -->
       <div class="header-right">
+        <button id="accountHeaderBtn" class="account-pill-btn" type="button" title="Account">
+          <span id="accHeaderDot" class="acc-sync-dot hidden" aria-hidden="true"></span>
+          <span id="accHeaderAvatar" class="acc-header-avatar" aria-hidden="true">👤</span>
+          <span id="accHeaderLabel" class="acc-header-label" data-i18n="accLoginBtn">Masuk</span>
+        </button>
         <button id="langToggleBtn" class="icon-btn lang-btn" type="button" title="Switch language">
           <span id="langBadge">EN</span>
         </button>
@@ -312,7 +317,8 @@
             <p class="panel-subtitle" data-i18n="vsHubSubtitle">Room real-time via WebRTC P2P — duel 1v1, mabar hingga 16 teman online, atau tanding melawan AI Rival.</p>
 
             <div class="seg-group vs-subtabs" id="vsSubTabs">
-              <button type="button" class="seg-btn active" data-vstab="online" data-i18n="vsTabOnline">Arena Online</button>
+              <button type="button" class="seg-btn active" data-vstab="ranked" data-i18n="vsTabRanked">⚔ Ranked PvP</button>
+              <button type="button" class="seg-btn" data-vstab="online" data-i18n="vsTabOnline">Arena Online</button>
               <button type="button" class="seg-btn" data-vstab="ai" data-i18n="vsTabAi">Duel vs AI</button>
               <button type="button" class="seg-btn" data-vstab="local" data-i18n="vsTabLocal">Lokal (1 Layar)</button>
             </div>
@@ -323,8 +329,105 @@
             </div>
           </div>
 
-          <!-- TAB 1A: ONLINE CREATE / JOIN -->
-          <div id="onlineLandingBox" class="online-landing-grid">
+          <!-- TAB 0: OFFICIAL PVP RANKED ARENA (AUTO-MATCHMAKING + DIRECT 1v1 + GLOBAL LEADERBOARD) -->
+          <div id="rankedArenaBox" class="ranked-arena-box">
+            <!-- Guest sign-in nudge strip -->
+            <div id="rankedLoginStrip" class="ranked-login-strip hidden">
+              <span data-i18n="rankedLoginPrompt">Masuk / Daftar akun gratis agar ELO Ranked tersimpan lintas device &amp; masuk Papan Peringkat Global!</span>
+              <button id="rankedOpenAccountBtn" class="btn btn-primary btn-sm" type="button" data-i18n="accLoginBtn">Masuk</button>
+            </div>
+
+            <!-- Player Ranked Division Hero Card -->
+            <div class="ranked-hero-card">
+              <div class="ranked-hero-left">
+                <div id="rankedTierEmblem" class="ranked-tier-emblem">◈</div>
+                <div class="ranked-hero-identity">
+                  <div class="ranked-hero-badges">
+                    <span class="mono-tag" data-i18n="rankedEyebrow">KLASEMEN 1v1 RESMI · 7 RONDE · 25d</span>
+                    <span id="rankedMetaChip" class="rank-pill mono">Kalibrasi 0/5</span>
+                  </div>
+                  <div class="ranked-div-row">
+                    <strong id="rankedTierName" class="ranked-tier-name">Silver III</strong>
+                    <span id="rankedEloNum" class="ranked-elo-num mono">1,000 ELO</span>
+                  </div>
+                  <div class="ranked-progress-wrap">
+                    <div class="ranked-progress-track">
+                      <div id="rankedProgressFill" class="ranked-progress-fill" style="width:25%"></div>
+                    </div>
+                    <span id="rankedNextText" class="ranked-next-text mono">Butuh 17 ELO ke Silver II</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="ranked-hero-kpis">
+                <div class="ranked-kpi">
+                  <span data-i18n="rankedPeakLabel">ELO Tertinggi</span>
+                  <strong id="rankedPeakVal" class="mono">1,000</strong>
+                </div>
+                <div class="ranked-kpi">
+                  <span data-i18n="rankedWinRateLabel">Rasio Menang</span>
+                  <strong id="rankedWinRateVal" class="mono">0%</strong>
+                </div>
+                <div class="ranked-kpi">
+                  <span data-i18n="rankedRecordLabel">Rekor W-L</span>
+                  <strong id="rankedRecordVal" class="mono">0W-0L</strong>
+                </div>
+              </div>
+            </div>
+
+            <!-- Live Matchmaking Radar (shown while queuing) -->
+            <div id="rankedQueueRadar" class="ranked-queue-radar hidden">
+              <div class="radar-spinner" aria-hidden="true"></div>
+              <strong id="rankedQueueTitle" data-i18n="rankedSearchingTitle">Mencari Lawan Ranked...</strong>
+              <p id="rankedQueueSub" class="mono">1 pemain di antrian · Rentang ±180 ELO · 0d</p>
+              <button id="rankedCancelQueueBtn" class="btn btn-secondary btn-sm" type="button" data-i18n="rankedCancelQueueBtn">Batalkan Antrian</button>
+            </div>
+
+            <!-- Ranked Matchmaking + Direct 1v1 Grid -->
+            <div id="rankedPlayGrid" class="online-landing-grid">
+              <div class="online-box ranked-queue-box">
+                <h2 class="online-box-title" data-i18n="rankedFindMatchBtn">⚡ Cari Lawan Ranked</h2>
+                <p class="online-box-desc" data-i18n="rankedFindMatchDesc">Matchmaking otomatis dengan pemain online ber-ELO setara (7 ronde · 25d · Balapan Cepat).</p>
+                <select id="rankedRegionSelect" class="studio-select" aria-label="Ranked Region">
+                  <option value="all" data-i18n="regAll">Semua wilayah</option>
+                  <option value="indonesia" data-i18n="regIndonesia">Indonesia</option>
+                  <option value="global" data-i18n="regGlobal">Global</option>
+                  <option value="kpop" data-i18n="regKpop">K-Pop</option>
+                  <option value="jpop" data-i18n="regJpop">J-Pop &amp; Anime</option>
+                </select>
+                <button id="rankedFindMatchBtn" class="btn btn-primary btn-lg" type="button" data-i18n="rankedFindMatchBtn">⚡ Cari Lawan Ranked</button>
+                <div id="rankedQueueNotice" class="online-status-msg"></div>
+              </div>
+
+              <div class="online-box">
+                <h2 class="online-box-title" data-i18n="rankedDirectTitle">Tantang Ranked 1v1</h2>
+                <p class="online-box-desc" data-i18n="rankedDirectDesc">Buat room Ranked 1v1 resmi atau gabung lawan pakai kode 6 huruf.</p>
+                <button id="rankedCreateDirectBtn" class="btn btn-secondary btn-lg" type="button" data-i18n="rankedCreateCodeBtn">Buat Ranked 1v1</button>
+                <form id="rankedJoinForm" class="ranked-join-inline">
+                  <input id="rankedJoinInput" class="room-code-input mono" type="text" maxlength="80" autocomplete="off" data-i18n-placeholder="rankedJoinCodePh" placeholder="Kode Ranked (mis. R9K2M4)">
+                  <button id="rankedJoinBtn" class="btn btn-primary" type="submit" data-i18n="rankedJoinCodeBtn">Gabung</button>
+                </form>
+                <div id="rankedConnectStatus" class="online-status-msg"></div>
+              </div>
+            </div>
+
+            <!-- Global Top 50 Leaderboard & Ranked Match History -->
+            <div class="ranked-board-section">
+              <div class="ranked-board-head">
+                <div class="seg-group" id="rankedBoardTabs">
+                  <button type="button" class="seg-btn active" data-rboard="leaderboard" data-i18n="rankedTabLeaderboard">Top 50 Global</button>
+                  <button type="button" class="seg-btn" data-rboard="history" data-i18n="rankedTabHistory">Riwayat Ranked</button>
+                </div>
+                <button id="rankedRefreshBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="rankedRefreshBtn">Muat Ulang</button>
+              </div>
+
+              <ol id="rankedLeaderboardList" class="leaderboard-list ranked-lb-list"></ol>
+              <div id="rankedHistoryList" class="breakdown-list hidden"></div>
+            </div>
+          </div>
+
+          <!-- TAB 1A: ONLINE CREATE / JOIN (CASUAL ROOMS) -->
+          <div id="onlineLandingBox" class="online-landing-grid hidden">
             <div class="online-box">
               <h2 class="online-box-title" data-i18n="vsCreateTitle">Buat Room Online</h2>
               <p class="online-box-desc" data-i18n="vsCreateDesc">Buka Duel 1v1 atau Party Room (2–16 pemain) lalu undang teman pakai link atau kode 6 huruf.</p>
@@ -348,6 +451,11 @@
 
           <!-- TAB 1B: LIVE ONLINE ROOM LOBBY -->
           <div id="onlineLobbyBox" class="online-lobby hidden">
+            <div id="lobbyRankedBanner" class="lobby-ranked-banner hidden">
+              <strong data-i18n="rankedLobbyLocked">Aturan Ranked Resmi Terkunci · 7 Ronde · 25d Balapan Cepat</strong>
+              <span id="lobbyRankedStakes" class="mono"></span>
+            </div>
+
             <div class="lobby-header-bar">
               <div class="lobby-code-block">
                 <span class="lobby-code-label mono" data-i18n="vsLobbyCodeLabel">KODE ROOM</span>
@@ -368,7 +476,7 @@
               <div id="lobbyPlayersGrid" class="lobby-players-grid"></div>
             </div>
 
-            <div class="lobby-section">
+            <div id="lobbyRulesSection" class="lobby-section">
               <h3 class="section-mini-title" data-i18n="vsRulesetLabel">Mode Pertandingan</h3>
               <div id="lobbyRulesetGrid" class="ruleset-grid">
                 <button type="button" class="ruleset-card active" data-ruleset="race">
@@ -419,12 +527,13 @@
             </div>
           </div>
 
-          <!-- TAB 1C: ONLINE / AI MATCH FINISHED PODIUM -->
+          <!-- TAB 1C: ONLINE / AI / RANKED MATCH FINISHED PODIUM -->
           <div id="vsFinishedBox" class="vs-finished-box hidden">
             <div class="panel-eyebrow">
               <span id="vsFinishedEyebrow" class="mono-tag">MATCH COMPLETE</span>
               <span id="vsEloDeltaBadge" class="rank-pill mono hidden"></span>
             </div>
+            <div id="vsPromotionBanner" class="vs-promotion-banner hidden"></div>
             <h2 id="vsFinishedTitle" class="panel-title"></h2>
             <p id="vsFinishedSubtitle" class="panel-subtitle"></p>
 
@@ -1187,6 +1296,115 @@
           <button id="kmodeSaveOnlyBtn" class="btn btn-secondary btn-sm" type="button" data-i18n="kmodeSaveOnly">Simpan</button>
           <button id="kmodeSaveAndPlayBtn" class="btn btn-primary btn-sm" type="button" data-i18n="kmodeSaveAndPlay">Simpan &amp; Mainkan KMode</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ MODAL: ACCOUNT (USERNAME + PASSWORD & CROSS-DEVICE CLOUD SYNC) ============ -->
+  <div id="accountModal" class="modal-backdrop hidden" aria-hidden="true">
+    <div class="modal-dialog account-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="accountHeading">
+      <div class="modal-header">
+        <div>
+          <h2 id="accountHeading" data-i18n="accTitle">Akun SongPulse</h2>
+          <span id="accCloudModeBadge" class="modal-sub-count mono">💾 Mode Lokal</span>
+        </div>
+        <button class="icon-btn close-modal" data-close="accountModal" type="button" aria-label="Close">&times;</button>
+      </div>
+
+      <div class="modal-body account-modal-body">
+        <p id="accModeSubtitle" class="modal-desc" data-i18n="accSubLocal">Mode Pratinjau Lokal aktif — hubungkan Supabase Cloud gratis di bawah untuk login lintas device &amp; matchmaking global.</p>
+
+        <!-- AUTH FORMS (Shown when Logged Out) -->
+        <div id="accAuthView" class="acc-auth-view">
+          <div class="seg-group" id="accAuthTabs">
+            <button type="button" class="seg-btn active" data-authtab="login" data-i18n="accTabLogin">Masuk</button>
+            <button type="button" class="seg-btn" data-authtab="register" data-i18n="accTabRegister">Daftar Akun</button>
+          </div>
+
+          <form id="accAuthForm" class="acc-form">
+            <input
+              id="accUsernameInput"
+              class="acc-input"
+              type="text"
+              maxlength="18"
+              autocomplete="username"
+              spellcheck="false"
+              data-i18n-placeholder="accUserPlaceholder"
+              placeholder="Username (mis. raja_musik)"
+            >
+            <input
+              id="accPasswordInput"
+              class="acc-input"
+              type="password"
+              maxlength="72"
+              autocomplete="current-password"
+              data-i18n-placeholder="accPassPlaceholder"
+              placeholder="Password (min. 6 karakter)"
+            >
+
+            <div id="accRegisterAvatarRow" class="acc-avatar-row hidden">
+              <span class="field-label" data-i18n="accPickAvatar">Pilih Avatar</span>
+              <div id="accAvatarPicker" class="profile-avatar-picker"></div>
+            </div>
+
+            <div id="accAuthStatus" class="online-status-msg"></div>
+
+            <button id="accAuthSubmitBtn" class="btn btn-primary btn-lg" type="submit" data-i18n="accSubmitLogin">Masuk Akun</button>
+          </form>
+        </div>
+
+        <!-- PROFILE DASHBOARD (Shown when Logged In) -->
+        <div id="accProfileView" class="acc-profile-view hidden">
+          <div class="acc-profile-hero">
+            <span id="accProfAvatar" class="acc-prof-avatar">🎧</span>
+            <div class="acc-prof-info">
+              <strong id="accProfUsername">@username</strong>
+              <span id="accProfRankLine" class="mono">◈ Silver III · 1,000 ELO</span>
+            </div>
+          </div>
+
+          <div class="acc-avatar-row">
+            <span class="field-label" data-i18n="accPickAvatar">Pilih Avatar</span>
+            <div id="accProfAvatarPicker" class="profile-avatar-picker"></div>
+          </div>
+
+          <p class="kmode-micro-hint" data-i18n="accSyncNote">ELO Ranked, statistik, pengaturan &amp; playlist KMode otomatis tersimpan ke akunmu.</p>
+
+          <div class="acc-profile-actions">
+            <button id="accSyncNowBtn" class="btn btn-secondary btn-sm" type="button" data-i18n="accSyncNowBtn">Sinkronkan Sekarang</button>
+            <button id="accLogoutBtn" class="btn btn-ghost btn-sm danger-text" type="button" data-i18n="accLogoutBtn">Keluar Akun</button>
+          </div>
+        </div>
+
+        <!-- COLLAPSIBLE SUPABASE CLOUD SETUP (1-Click Live Cloud Activation) -->
+        <details id="accCloudDetails" class="acc-cloud-details">
+          <summary data-i18n="accCloudSetupToggle">☁ Hubungkan Supabase Cloud (Lintas Device &amp; Ranked Global)</summary>
+          <form id="accCloudForm" class="acc-cloud-form">
+            <input
+              id="accCloudUrlInput"
+              class="acc-input mono"
+              type="url"
+              autocomplete="off"
+              spellcheck="false"
+              data-i18n-placeholder="accCloudUrlPh"
+              placeholder="Supabase Project URL (https://xxx.supabase.co)"
+            >
+            <input
+              id="accCloudKeyInput"
+              class="acc-input mono"
+              type="text"
+              autocomplete="off"
+              spellcheck="false"
+              data-i18n-placeholder="accCloudKeyPh"
+              placeholder="Supabase Publishable / Anon Key"
+            >
+            <div id="accCloudStatus" class="online-status-msg"></div>
+            <div class="acc-profile-actions">
+              <button id="accCloudSaveBtn" class="btn btn-primary btn-sm" type="submit" data-i18n="accCloudSaveBtn">Hubungkan Cloud</button>
+              <button id="accCloudDisconnectBtn" class="btn btn-ghost btn-sm hidden" type="button" data-i18n="accCloudDisconnectBtn">Kembali ke Lokal</button>
+            </div>
+          </form>
+        </details>
       </div>
     </div>
   </div>
