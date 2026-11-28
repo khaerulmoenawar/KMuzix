@@ -106,6 +106,7 @@ const state = {
   activeMix: null,
   customArtist: null,
   recentIds: [],
+  recentArtists: [],
   unlimitedStreak: 0,
   unlimitedScore: 0,
   displayedScore: 0,
@@ -195,6 +196,8 @@ const state = {
   kmodeQueue: [],
   kmodeIndex: 0,
   kmodeRecentIds: [],
+  kmodeRecentArtists: [],
+  kmodeNextPreloadedTrack: null,
   kmodeScore: 0,
   kmodeStreak: 0,
   kmodeLives: 3,
@@ -1243,19 +1246,81 @@ function getFilteredPool(customOverrides = null) {
   return infinitePool.getFiltered(f);
 }
 
+function fisherYatesShuffle(arr) {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+function getArtistKey(track) {
+  return normalizeText(track?.artist || '').split(/[,;&/]|feat\.?|ft\.?/i)[0].trim();
+}
+
+function smartShuffleTracks(arr) {
+  const shuffled = fisherYatesShuffle(arr);
+  const result = [];
+  const remaining = [...shuffled];
+  let lastArtist = '';
+  while (remaining.length) {
+    let pickIdx = remaining.findIndex((t) => getArtistKey(t) !== lastArtist);
+    if (pickIdx === -1) pickIdx = 0;
+    const [picked] = remaining.splice(pickIdx, 1);
+    result.push(picked);
+    lastArtist = getArtistKey(picked);
+  }
+  return result;
+}
+
+function pickSmartRandomFromPool(pool, recentIds = [], recentArtists = [], currentTrackId = null) {
+  if (!pool.length) return null;
+  let candidates = pool.filter((s) => s.id !== currentTrackId && !recentIds.includes(s.id));
+  if (!candidates.length) {
+    candidates = pool.filter((s) => s.id !== currentTrackId);
+    if (!candidates.length) candidates = pool;
+  }
+  const freshArtist = candidates.filter((s) => !recentArtists.includes(getArtistKey(s)));
+  if (freshArtist.length) {
+    return freshArtist[Math.floor(Math.random() * freshArtist.length)];
+  }
+  const lastArtist = recentArtists[recentArtists.length - 1] || '';
+  const diffLast = lastArtist ? candidates.filter((s) => getArtistKey(s) !== lastArtist) : [];
+  const finalPool = diffLast.length ? diffLast : candidates;
+  return finalPool[Math.floor(Math.random() * finalPool.length)];
+}
+
+function recordUnlimitedTrackHistory(track, poolSize) {
+  if (!track) return;
+  state.recentIds.push(track.id);
+  const maxRecent = Math.min(250, Math.max(1, Math.floor(poolSize * 0.75)));
+  if (state.recentIds.length > maxRecent) state.recentIds.shift();
+
+  const ak = getArtistKey(track);
+  if (ak) {
+    state.recentArtists.push(ak);
+    if (state.recentArtists.length > 10) state.recentArtists.shift();
+  }
+
+  // Seamless Infinite Auto-Expansion: keep growing the pool silently as you play!
+  unlimitedRoundsPlayed += 1;
+  if (!state.customArtist && unlimitedRoundsPlayed % 3 === 0) {
+    infinitePool.expandBatches(2, state.filters);
+  }
+}
+
 function pickRandomTrackList(count, filterObj = {}) {
   if (typeof filterObj?.region === 'string' && filterObj.region.startsWith('kmode:')) {
     const pid = filterObj.region.slice(6);
     const pl = kmodeLibrary.getById(pid);
     if (pl?.tracks?.length) {
-      const shuffled = [...pl.tracks].sort(() => Math.random() - 0.5);
-      return shuffled.slice(0, Math.min(count, shuffled.length));
+      return smartShuffleTracks(pl.tracks).slice(0, Math.min(count, pl.tracks.length));
     }
   }
   let pool = getFilteredPool(filterObj);
   if (pool.length < count) pool = infinitePool.getAllTracks();
-  const shuffled = [...pool].sort(() => Math.random() - 0.5);
-  return shuffled.slice(0, count);
+  return smartShuffleTracks(pool).slice(0, count);
 }
 
 function updatePoolCountUI() {
@@ -1354,19 +1419,14 @@ function pickNextUnlimitedTrack() {
     }
     return null;
   }
-  let candidates = pool.filter((s) => !state.recentIds.includes(s.id));
-  if (!candidates.length) {
+  const unplayedCount = pool.filter((s) => !state.recentIds.includes(s.id)).length;
+  if (unplayedCount === 0) {
     state.recentIds = state.track ? [state.track.id] : [];
-    candidates = pool.filter((s) => s.id !== state.track?.id);
-    if (!candidates.length) candidates = pool;
   }
-  const choice = candidates[Math.floor(Math.random() * candidates.length)];
-  state.recentIds.push(choice.id);
-  if (state.recentIds.length > Math.min(250, Math.floor(pool.length * 0.75))) state.recentIds.shift();
+  const choice = pickSmartRandomFromPool(pool, state.recentIds, state.recentArtists, state.track?.id);
+  recordUnlimitedTrackHistory(choice, pool.length);
 
-  // Seamless Infinite Auto-Expansion: keep growing the pool silently as you play!
-  unlimitedRoundsPlayed += 1;
-  if (!state.customArtist && (candidates.length < 25 || unlimitedRoundsPlayed % 3 === 0)) {
+  if (!state.customArtist && unplayedCount < 25) {
     infinitePool.expandBatches(2, state.filters);
   }
   return choice;
@@ -1386,12 +1446,14 @@ function pickSurvivalTrack() {
   if (pool.length < 30 || cleared % 4 === 3) {
     infinitePool.expandBatches(2, {});
   }
-  const choice = pool[Math.floor(Math.random() * pool.length)];
+  const recentArt = state.survivalHistory.slice(-6).map((h) => getArtistKey(h)).filter(Boolean);
+  const choice = pickSmartRandomFromPool(pool, [], recentArt, state.track?.id);
   state.survivalUsedIds.add(choice.id);
   return choice;
 }
 
 function pickPartyTrack() {
+  const prevArtist = state.track ? [getArtistKey(state.track)] : [];
   if (typeof state.partyRegion === 'string' && state.partyRegion.startsWith('kmode:')) {
     const pl = kmodeLibrary.getById(state.partyRegion.slice(6));
     if (pl?.tracks?.length) {
@@ -1400,7 +1462,7 @@ function pickPartyTrack() {
         state.partyUsedIds.clear();
         pool = pl.tracks;
       }
-      const choice = pool[Math.floor(Math.random() * pool.length)];
+      const choice = pickSmartRandomFromPool(pool, [], prevArtist, state.track?.id);
       state.partyUsedIds.add(choice.id);
       return choice;
     }
@@ -1418,7 +1480,7 @@ function pickPartyTrack() {
   if (pool.length < 25) {
     infinitePool.ensureForFilters({ region: state.partyRegion }, 40);
   }
-  const choice = pool[Math.floor(Math.random() * pool.length)];
+  const choice = pickSmartRandomFromPool(pool, [], prevArtist, state.track?.id);
   state.partyUsedIds.add(choice.id);
   return choice;
 }
@@ -1509,15 +1571,19 @@ function queueNextPreload() {
       const nextT = state.kmodeQueue[state.kmodeIndex + 1];
       if (nextT) audioEngine.preloadTrack(nextT);
     } else {
-      const candidate = state.kmodeActivePlaylist.tracks.find(
-        (s) => s.id !== state.track?.id && !state.kmodeRecentIds.includes(s.id)
+      const candidate = pickSmartRandomFromPool(
+        state.kmodeActivePlaylist.tracks,
+        state.kmodeRecentIds,
+        state.kmodeRecentArtists,
+        state.track?.id
       );
+      state.kmodeNextPreloadedTrack = candidate || null;
       if (candidate) audioEngine.preloadTrack(candidate);
     }
   } else if (state.mode === 'unlimited' && !state.challenge) {
     const pool = getFilteredPool();
     if (pool.length > 1) {
-      const candidate = pool.find((s) => s.id !== state.track?.id && !state.recentIds.includes(s.id));
+      const candidate = pickSmartRandomFromPool(pool, state.recentIds, state.recentArtists, state.track?.id);
       state.nextPreloadedTrack = candidate || null;
       if (candidate) audioEngine.preloadTrack(candidate);
     }
@@ -3257,7 +3323,7 @@ async function createKModeStarter(kind) {
     tracks = pool.filter((s) => s.region === 'kpop' || s.region === 'jpop');
   }
 
-  const picked = [...tracks].sort(() => Math.random() - 0.5).slice(0, 20);
+  const picked = smartShuffleTracks(tracks).slice(0, 20);
   if (picked.length < 2) return;
 
   const saved = await kmodeLibrary.savePlaylist({
@@ -3288,15 +3354,32 @@ function updateKModeActiveBar() {
 function pickNextKModeShuffleTrack() {
   const tracks = state.kmodeActivePlaylist?.tracks || [];
   if (!tracks.length) return null;
-  let candidates = tracks.filter((s) => !state.kmodeRecentIds.includes(s.id));
-  if (!candidates.length) {
-    state.kmodeRecentIds = state.track ? [state.track.id] : [];
-    candidates = tracks.filter((s) => s.id !== state.track?.id);
-    if (!candidates.length) candidates = tracks;
+
+  let choice = null;
+  if (
+    state.kmodeNextPreloadedTrack &&
+    state.kmodeNextPreloadedTrack.id !== state.track?.id &&
+    tracks.some((s) => s.id === state.kmodeNextPreloadedTrack.id)
+  ) {
+    choice = state.kmodeNextPreloadedTrack;
+    state.kmodeNextPreloadedTrack = null;
+  } else {
+    const unplayedCount = tracks.filter((s) => !state.kmodeRecentIds.includes(s.id)).length;
+    if (unplayedCount === 0) {
+      state.kmodeRecentIds = state.track ? [state.track.id] : [];
+    }
+    choice = pickSmartRandomFromPool(tracks, state.kmodeRecentIds, state.kmodeRecentArtists, state.track?.id);
   }
-  const choice = candidates[Math.floor(Math.random() * candidates.length)];
-  state.kmodeRecentIds.push(choice.id);
-  if (state.kmodeRecentIds.length > Math.max(1, tracks.length - 1)) state.kmodeRecentIds.shift();
+
+  if (choice) {
+    state.kmodeRecentIds.push(choice.id);
+    if (state.kmodeRecentIds.length > Math.max(1, tracks.length - 1)) state.kmodeRecentIds.shift();
+    const ak = getArtistKey(choice);
+    if (ak) {
+      state.kmodeRecentArtists.push(ak);
+      if (state.kmodeRecentArtists.length > 6) state.kmodeRecentArtists.shift();
+    }
+  }
   return choice;
 }
 
@@ -3311,9 +3394,11 @@ function startKModeSession(playlist) {
 
   state.mode = 'kmode';
   state.kmodeActivePlaylist = playlist;
-  state.kmodeQueue = [...playlist.tracks].sort(() => Math.random() - 0.5);
+  state.kmodeQueue = smartShuffleTracks(playlist.tracks);
   state.kmodeIndex = 0;
   state.kmodeRecentIds = [];
+  state.kmodeRecentArtists = [];
+  state.kmodeNextPreloadedTrack = null;
   state.kmodeScore = 0;
   state.kmodeStreak = 0;
   state.kmodeLives = 3;
@@ -3860,11 +3945,16 @@ function startUnlimitedRound(autoPlay = false) {
   dom.gameConsole.classList.remove('hidden');
 
   let nextTrack = null;
-  if (state.nextPreloadedTrack && pool.some((s) => s.id === state.nextPreloadedTrack.id)) {
+  if (
+    state.nextPreloadedTrack &&
+    state.nextPreloadedTrack.id !== state.track?.id &&
+    pool.some((s) => s.id === state.nextPreloadedTrack.id)
+  ) {
     nextTrack = state.nextPreloadedTrack;
     state.nextPreloadedTrack = null;
-    state.recentIds.push(nextTrack.id);
+    recordUnlimitedTrackHistory(nextTrack, pool.length);
   } else {
+    state.nextPreloadedTrack = null;
     nextTrack = pickNextUnlimitedTrack();
   }
   beginRound(nextTrack, { autoPlay });
