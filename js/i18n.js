@@ -170,6 +170,8 @@ export const TRANSLATIONS = {
     vsJoinBtn: 'Join',
     vsJoining: 'Joining room...',
     vsJoinErr: 'Room not found. Double-check the code or ask the host.',
+    vsRoomFullErr: 'This room is already full.',
+    vsRoomInProgressErr: 'Match already started in this room.',
     vsHostLeft: 'Host closed the room.',
 
     // Online Lobby
@@ -654,6 +656,8 @@ export const TRANSLATIONS = {
     vsJoinBtn: 'Gabung',
     vsJoining: 'Masuk ke room...',
     vsJoinErr: 'Room tidak ditemukan. Cek kodenya lagi ya.',
+    vsRoomFullErr: 'Room ini sudah penuh.',
+    vsRoomInProgressErr: 'Pertandingan di room ini sudah dimulai.',
     vsHostLeft: 'Host menutup room.',
 
     // Online Lobby

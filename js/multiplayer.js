@@ -1,13 +1,16 @@
-// Real-Time Online Multiplayer Engine (Host-Authoritative WebRTC P2P via PeerJS)
+// Real-Time Online Multiplayer Engine
+// Primary Transport: Supabase Realtime (Broadcast + Presence over WSS/443 — works across 4G/5G CGNAT, symmetric NAT, mobile Safari/Chrome & Wi-Fi)
+// Fallback Transport: PeerJS WebRTC DataChannel (when Cloud is unconfigured)
 // Supports:
-//  - Online 1v1 Head-to-Head Duel & 2–16 Player Online Party Rooms
+//  - Official PvP Ranked 1v1, Online 1v1 Duel & 2–16 Player Party Rooms
 //  - 3 Rulesets: Speed Race, First-to-Buzz, Knockout Royale
 //  - Zero-spoiler host-authoritative answer validation (titles/art never sent until round end!)
 //  - Synchronized audio pre-buffering barrier + 3-2-1 countdown + clock offset compensation
 //  - Live telemetry (typing, stage progression, warm artist, latency ping, floating reactions)
-//  - Deep-link room invites (#room=XXXXXX) + instant Rematch
+//  - Deep-link room invites (#room=XXXXXX / #ranked=XXXXXX) + instant Rematch
 
 import { STAGES, DIFF_MULTIPLIERS, evaluateGuess } from './scoring.js';
+import { accountService } from './account.js';
 
 const PEERJS_URLS = [
   'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js',
@@ -69,9 +72,19 @@ export function generateRoomCode() {
 }
 
 export function sanitizeRoomCode(raw) {
-  return String(raw || '')
+  const str = String(raw || '').trim();
+  const hashMatch = str.match(/#(?:room|ranked)=([A-Za-z0-9]{4,8})/i);
+  if (hashMatch) return hashMatch[1].toUpperCase().slice(0, 6);
+  // If someone pasted a chat message like "Join room K7M4P2", grab the standalone 6-char code token
+  if (/\s/.test(str)) {
+    const token = str
+      .toUpperCase()
+      .split(/[^A-Z0-9]+/)
+      .find((tok) => tok.length === 6 && /[A-Z]/.test(tok) && /[0-9]/.test(tok));
+    if (token) return token;
+  }
+  return str
     .toUpperCase()
-    .replace(/^.*#(?:ROOM|RANKED)=/i, '')
     .replace(/[^A-Z0-9]/g, '')
     .slice(0, 6);
 }
@@ -100,15 +113,22 @@ export function extractRankedCodeFromHash(hashStr) {
 
 export class OnlineRoomManager {
   constructor() {
+    this.transport = null; // 'supabase' | 'peerjs' | null
     this.peer = null;
+    this.rtClient = null;
+    this.rtChannel = null;
+    this.rtPresenceLeaveTimers = new Map();
+    this.rtGuestPingTimer = null;
+    this.joinRetryHandle = null;
+    this.lastHostSeenAt = 0;
+
     this.isHost = false;
     this.myId = null;
     this.roomCode = null;
     this.clockOffsetMs = 0; // hostTime - localTime
 
-    // Host-side peer connections map: peerId -> DataConnection
+    // PeerJS fallback connections
     this.guestConns = new Map();
-    // Guest-side connection to host
     this.hostConn = null;
 
     // Shared synced state
@@ -136,11 +156,44 @@ export class OnlineRoomManager {
       const onUnload = () => this._notifyAbruptExit();
       window.addEventListener('pagehide', onUnload);
       window.addEventListener('beforeunload', onUnload);
+      document.addEventListener('visibilitychange', () => this._handleVisibilityResume());
+    }
+  }
+
+  _handleVisibilityResume() {
+    if (document.visibilityState !== 'visible') return;
+    if (this.transport !== 'supabase' || !this.rtChannel || !this.state) return;
+    if (this.isHost) {
+      this.rtChannel
+        .track({ role: 'host', id: this.myId, code: this.roomCode, ts: Date.now() })
+        .catch(() => {});
+      this._broadcastState();
+    } else {
+      this.rtChannel
+        .track({ role: 'guest', id: this.myId, ts: Date.now() })
+        .catch(() => {});
+      this._sendToHost({ type: 'SYNC_REQUEST' });
     }
   }
 
   _notifyAbruptExit() {
     if (!this.state) return;
+    if (this.transport === 'supabase' && this.rtChannel) {
+      try {
+        if (this.isHost) {
+          this.rtChannel.send({ type: 'broadcast', event: 'to_all', payload: { type: 'HOST_LEAVE' } });
+        } else {
+          this.rtChannel.send({
+            type: 'broadcast',
+            event: 'to_host',
+            payload: { type: 'PLAYER_LEAVE', fromId: this.myId },
+          });
+        }
+        this.rtChannel.untrack();
+      } catch {}
+      return;
+    }
+
     if (this.isHost) {
       this.guestConns.forEach((c) => {
         try {
@@ -157,7 +210,7 @@ export class OnlineRoomManager {
   }
 
   isActive() {
-    return Boolean(this.peer && this.state);
+    return Boolean((this.rtChannel || this.peer) && this.state);
   }
 
   getNowSynced() {
@@ -172,11 +225,179 @@ export class OnlineRoomManager {
     return (this.state?.players || []).filter((p) => p.id !== this.myId);
   }
 
+  _buildInitialHostState({ code, id, profile, elo, accountId, config }) {
+    const isRanked = Boolean(config.ranked);
+    const mergedConfig = {
+      ranked: isRanked,
+      autoStartOnPair: Boolean(config.autoStartOnPair),
+      format: isRanked ? 'duel' : config.format || 'duel',
+      ruleset: isRanked ? 'race' : config.ruleset || 'race',
+      rounds: isRanked ? Number(config.rounds || 7) : Number(config.rounds || 5),
+      roundSeconds: isRanked ? Number(config.roundSeconds || 25) : Number(config.roundSeconds || 30),
+      region: config.region || 'all',
+      genre: config.genre || 'all',
+      difficulty: isRanked ? 'all' : config.difficulty || 'all',
+      customArtistName: config.customArtistName || null,
+      easySearch: config.easySearch !== false,
+    };
+
+    return {
+      code,
+      hostId: id,
+      phase: 'lobby',
+      config: mergedConfig,
+      roundIndex: 0,
+      totalRounds: mergedConfig.rounds,
+      countdownValue: 3,
+      roundStartedAt: null,
+      roundEndsAt: null,
+      nextRoundAt: null,
+      suddenDeathTriggered: false,
+      syncedBuzzStage: 0,
+      currentTrackPublic: null,
+      currentTrackRevealed: null,
+      roundWinnerId: null,
+      forfeitWinnerId: null,
+      players: [
+        this._makePlayer({
+          id,
+          accountId,
+          name: profile.name || 'Host',
+          avatar: profile.avatar || '🎧',
+          elo,
+          isHost: true,
+          colorIdx: 0,
+        }),
+      ],
+      roundHistory: [],
+    };
+  }
+
+  _getPresenceKeys(channel) {
+    const keys = new Set();
+    if (!channel) return keys;
+    try {
+      const pres = channel.presenceState() || {};
+      Object.keys(pres).forEach((k) => {
+        if (Array.isArray(pres[k]) && pres[k].length > 0) keys.add(k);
+      });
+    } catch {}
+    return keys;
+  }
+
+  _hasHostInPresence(channel) {
+    if (!channel) return false;
+    try {
+      const pres = channel.presenceState() || {};
+      return Object.values(pres).some(
+        (entries) => Array.isArray(entries) && entries.some((e) => e?.role === 'host')
+      );
+    } catch {
+      return false;
+    }
+  }
+
   // --------------------------------------------------------------------------
-  // Host: Create Online Room (Casual or Official PvP Ranked)
+  // Host: Create Online Room (Supabase Realtime primary, PeerJS fallback)
   // --------------------------------------------------------------------------
   async createRoom({ profile, elo = 1000, accountId = null, config = {} }) {
     this.leave();
+    const sbClient = await accountService.ensureRealtimeClient();
+    if (sbClient) {
+      try {
+        return await this._createRoomSupabase({ sbClient, profile, elo, accountId, config });
+      } catch (err) {
+        // Only fall back to PeerJS if Supabase Realtime itself could not connect
+        this.leave(false);
+        try {
+          return await this._createRoomPeerJS({ profile, elo, accountId, config });
+        } catch {
+          throw err;
+        }
+      }
+    }
+    return this._createRoomPeerJS({ profile, elo, accountId, config });
+  }
+
+  _createRoomSupabase({ sbClient, profile, elo, accountId, config }) {
+    const code = generateRoomCode();
+    const myId = `host_${code}_${Math.random().toString(36).slice(2, 7)}`;
+
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const channel = sbClient.channel(`songpulse:room:${code}`, {
+        config: {
+          broadcast: { self: false, ack: false },
+          presence: { key: myId },
+        },
+      });
+
+      this.transport = 'supabase';
+      this.rtClient = sbClient;
+      this.rtChannel = channel;
+
+      const timeout = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          this.leave();
+          reject(new Error('Connection to room server timed out'));
+        }
+      }, 10000);
+
+      channel
+        .on('broadcast', { event: 'to_host' }, ({ payload }) => {
+          if (!payload?.fromId || !this.isHost || !this.state) return;
+          this._handleHostPayload(payload.fromId, payload, null);
+        })
+        .on('presence', { event: 'join' }, ({ key }) => {
+          if (key && this.rtPresenceLeaveTimers.has(key)) {
+            clearTimeout(this.rtPresenceLeaveTimers.get(key));
+            this.rtPresenceLeaveTimers.delete(key);
+          }
+        })
+        .on('presence', { event: 'leave' }, ({ key }) => {
+          if (!key || key === myId || !this.isHost || !this.state) return;
+          const prev = this.rtPresenceLeaveTimers.get(key);
+          if (prev) clearTimeout(prev);
+          const handle = setTimeout(() => {
+            this.rtPresenceLeaveTimers.delete(key);
+            if (!this.rtChannel || !this.state) return;
+            if (!this._getPresenceKeys(this.rtChannel).has(key)) {
+              this._handleGuestDisconnect(key);
+            }
+          }, 2200);
+          this.rtPresenceLeaveTimers.set(key, handle);
+        })
+        .subscribe(async (status) => {
+          if (status === 'SUBSCRIBED') {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timeout);
+            this.isHost = true;
+            this.myId = myId;
+            this.roomCode = code;
+            this.state = this._buildInitialHostState({ code, id: myId, profile, elo, accountId, config });
+
+            try {
+              await channel.track({ role: 'host', id: myId, code, createdAt: Date.now() });
+            } catch {}
+
+            this._startHostHeartbeat();
+            this._emitState();
+            resolve(this.state);
+          } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+            if (!settled) {
+              settled = true;
+              clearTimeout(timeout);
+              this.leave();
+              reject(new Error('Could not connect to realtime room'));
+            }
+          }
+        });
+    });
+  }
+
+  async _createRoomPeerJS({ profile, elo = 1000, accountId = null, config = {} }) {
     const Peer = await loadPeerJS();
     const code = generateRoomCode();
     const peerId = `${ROOM_PREFIX}${code}`;
@@ -184,6 +405,7 @@ export class OnlineRoomManager {
     return new Promise((resolve, reject) => {
       let settled = false;
       const peer = new Peer(peerId, { config: ICE_CONFIG, debug: 0 });
+      this.transport = 'peerjs';
       this.peer = peer;
 
       const timeout = setTimeout(() => {
@@ -201,52 +423,7 @@ export class OnlineRoomManager {
         this.isHost = true;
         this.myId = id;
         this.roomCode = code;
-
-        const isRanked = Boolean(config.ranked);
-        const mergedConfig = {
-          ranked: isRanked,
-          autoStartOnPair: Boolean(config.autoStartOnPair),
-          format: isRanked ? 'duel' : config.format || 'duel',
-          ruleset: isRanked ? 'race' : config.ruleset || 'race',
-          rounds: isRanked ? Number(config.rounds || 7) : Number(config.rounds || 5),
-          roundSeconds: isRanked ? Number(config.roundSeconds || 25) : Number(config.roundSeconds || 30),
-          region: config.region || 'all',
-          genre: config.genre || 'all',
-          difficulty: isRanked ? 'all' : config.difficulty || 'all',
-          customArtistName: config.customArtistName || null,
-          easySearch: config.easySearch !== false,
-        };
-
-        this.state = {
-          code,
-          hostId: id,
-          phase: 'lobby',
-          config: mergedConfig,
-          roundIndex: 0,
-          totalRounds: mergedConfig.rounds,
-          countdownValue: 3,
-          roundStartedAt: null,
-          roundEndsAt: null,
-          nextRoundAt: null,
-          suddenDeathTriggered: false,
-          syncedBuzzStage: 0,
-          currentTrackPublic: null,
-          currentTrackRevealed: null,
-          roundWinnerId: null,
-          forfeitWinnerId: null,
-          players: [
-            this._makePlayer({
-              id,
-              accountId,
-              name: profile.name || 'Host',
-              avatar: profile.avatar || '🎧',
-              elo,
-              isHost: true,
-              colorIdx: 0,
-            }),
-          ],
-          roundHistory: [],
-        };
+        this.state = this._buildInitialHostState({ code, id, profile, elo, accountId, config });
 
         this._startHostHeartbeat();
         this._emitState();
@@ -274,21 +451,248 @@ export class OnlineRoomManager {
   async joinRoom({ code, profile, elo = 1000, accountId = null }) {
     this.leave();
     const cleanCode = sanitizeRoomCode(code);
-    if (cleanCode.length < 4) throw new Error('Invalid room code');
+    if (cleanCode.length < 4) throw new Error('INVALID_CODE');
 
+    const sbClient = await accountService.ensureRealtimeClient();
+    if (sbClient) {
+      return this._joinRoomSupabase({ sbClient, cleanCode, profile, elo, accountId });
+    }
+    return this._joinRoomPeerJS({ cleanCode, profile, elo, accountId });
+  }
+
+  _joinRoomSupabase({ sbClient, cleanCode, profile, elo, accountId }) {
+    const myId = `guest_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let hostDroppedHandled = false;
+      let hostLeaveTimer = null;
+
+      const channel = sbClient.channel(`songpulse:room:${cleanCode}`, {
+        config: {
+          broadcast: { self: false, ack: false },
+          presence: { key: myId },
+        },
+      });
+
+      this.transport = 'supabase';
+      this.rtClient = sbClient;
+      this.rtChannel = channel;
+      this.isHost = false;
+      this.myId = myId;
+      this.roomCode = cleanCode;
+      this.lastHostSeenAt = Date.now();
+
+      const clearJoinTimers = () => {
+        clearTimeout(timeout);
+        clearInterval(this.joinRetryHandle);
+        this.joinRetryHandle = null;
+      };
+
+      const handleHostDropped = () => {
+        if (hostDroppedHandled) return;
+        hostDroppedHandled = true;
+        clearTimeout(hostLeaveTimer);
+        clearJoinTimers();
+        if (!settled) {
+          settled = true;
+          this.leave();
+          reject(new Error('ROOM_NOT_FOUND'));
+        } else {
+          const snap = this.state ? structuredClone(this.state) : null;
+          const myPrevId = this.myId;
+          const wasMidRanked =
+            Boolean(snap?.config?.ranked) &&
+            snap.phase !== 'lobby' &&
+            snap.phase !== 'finished';
+          this.leave(false);
+          this.onDisconnect(wasMidRanked ? 'ranked_host_forfeit' : 'host_left', snap, myPrevId);
+        }
+      };
+
+      const sendHello = () => {
+        if (settled || this.rtChannel !== channel) return;
+        channel
+          .send({
+            type: 'broadcast',
+            event: 'to_host',
+            payload: {
+              type: 'JOIN_HELLO',
+              fromId: myId,
+              accountId,
+              name: profile.name || 'Guest',
+              avatar: profile.avatar || '🎧',
+              elo,
+              sentAt: Date.now(),
+            },
+          })
+          .catch(() => {});
+      };
+
+      const startGuestKeepalive = () => {
+        clearInterval(this.rtGuestPingTimer);
+        this.rtGuestPingTimer = setInterval(() => {
+          if (this.rtChannel !== channel || !this.state) return;
+          channel
+            .send({
+              type: 'broadcast',
+              event: 'to_host',
+              payload: { type: 'PING', fromId: myId, clientSentAt: Date.now() },
+            })
+            .catch(() => {});
+
+          if (
+            Date.now() - this.lastHostSeenAt > 12000 &&
+            !this._hasHostInPresence(channel)
+          ) {
+            handleHostDropped();
+          }
+        }, 4000);
+      };
+
+      const handleIncoming = (msg) => {
+        if (!msg) return;
+        this.lastHostSeenAt = Date.now();
+        if (hostLeaveTimer) {
+          clearTimeout(hostLeaveTimer);
+          hostLeaveTimer = null;
+        }
+
+        if (msg.type === 'JOIN_REJECTED') {
+          if (!settled) {
+            settled = true;
+            clearJoinTimers();
+            this.leave();
+            reject(new Error(msg.reason || 'ROOM_FULL'));
+          }
+          return;
+        }
+
+        if (msg.type === 'ROOM_STATE') {
+          if (!settled) {
+            // Wait until Host has registered us inside state.players
+            const amRegistered = Boolean(msg.state?.players?.some((p) => p.id === myId));
+            if (!amRegistered) {
+              sendHello();
+              return;
+            }
+          }
+          if (typeof msg.serverTime === 'number') {
+            this.clockOffsetMs = msg.serverTime - Date.now();
+          }
+          this.state = msg.state;
+          if (!settled) {
+            settled = true;
+            clearJoinTimers();
+            startGuestKeepalive();
+            resolve(this.state);
+          }
+          this._emitState();
+          return;
+        }
+
+        if (msg.type === 'PONG') {
+          const rtt = Math.max(1, Date.now() - msg.clientSentAt);
+          this.clockOffsetMs = msg.serverTime + rtt / 2 - Date.now();
+          this._sendToHost({ type: 'PING_REPORT', pingMs: Math.round(rtt / 2) });
+          return;
+        }
+
+        if (msg.type === 'REACTION') {
+          if (msg.fromId !== myId) this.onReaction(msg);
+          return;
+        }
+
+        if (msg.type === 'GUESS_FEEDBACK') {
+          this.onGuessFeedback(msg);
+          return;
+        }
+
+        if (msg.type === 'HOST_LEAVE') {
+          handleHostDropped();
+        }
+      };
+
+      const timeout = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          clearJoinTimers();
+          this.leave();
+          reject(new Error('ROOM_NOT_FOUND'));
+        }
+      }, 12000);
+
+      channel
+        .on('broadcast', { event: 'to_all' }, ({ payload }) => handleIncoming(payload))
+        .on('broadcast', { event: 'to_guest' }, ({ payload }) => {
+          if (payload?.targetId === myId) handleIncoming(payload);
+        })
+        .on('presence', { event: 'sync' }, () => {
+          if (!settled && this._hasHostInPresence(channel)) {
+            sendHello();
+          }
+        })
+        .on('presence', { event: 'join' }, ({ newPresences }) => {
+          const hostJoined = Array.isArray(newPresences) && newPresences.some((p) => p?.role === 'host');
+          if (hostJoined) {
+            if (hostLeaveTimer) {
+              clearTimeout(hostLeaveTimer);
+              hostLeaveTimer = null;
+            }
+            if (!settled) sendHello();
+          }
+        })
+        .on('presence', { event: 'leave' }, ({ leftPresences }) => {
+          if (!settled || !this.state) return;
+          const hostLeft = Array.isArray(leftPresences) && leftPresences.some(
+            (p) => p?.role === 'host' || p?.id === this.state?.hostId
+          );
+          if (hostLeft) {
+            clearTimeout(hostLeaveTimer);
+            hostLeaveTimer = setTimeout(() => {
+              if (this.rtChannel === channel && !this._hasHostInPresence(channel)) {
+                handleHostDropped();
+              }
+            }, 2500);
+          }
+        })
+        .subscribe(async (status) => {
+          if (status === 'SUBSCRIBED') {
+            try {
+              await channel.track({ role: 'guest', id: myId, joinedAt: Date.now() });
+            } catch {}
+            sendHello();
+            clearInterval(this.joinRetryHandle);
+            this.joinRetryHandle = setInterval(() => {
+              if (!settled) sendHello();
+            }, 900);
+          } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+            if (!settled) {
+              settled = true;
+              clearJoinTimers();
+              this.leave();
+              reject(new Error('ROOM_NOT_FOUND'));
+            }
+          }
+        });
+    });
+  }
+
+  async _joinRoomPeerJS({ cleanCode, profile, elo = 1000, accountId = null }) {
     const Peer = await loadPeerJS();
     const hostPeerId = `${ROOM_PREFIX}${cleanCode}`;
 
     return new Promise((resolve, reject) => {
       let settled = false;
       const peer = new Peer(undefined, { config: ICE_CONFIG, debug: 0 });
+      this.transport = 'peerjs';
       this.peer = peer;
 
       const timeout = setTimeout(() => {
         if (!settled) {
           settled = true;
           this.leave();
-          reject(new Error('Room not found or host unreachable'));
+          reject(new Error('ROOM_NOT_FOUND'));
         }
       }, 13000);
 
@@ -305,7 +709,7 @@ export class OnlineRoomManager {
             type: 'JOIN_HELLO',
             accountId,
             name: profile.name || 'Guest',
-            avatar: profile.avatar || '🔥',
+            avatar: profile.avatar || '🎧',
             elo,
             sentAt: Date.now(),
           });
@@ -317,7 +721,7 @@ export class OnlineRoomManager {
               settled = true;
               clearTimeout(timeout);
               this.leave();
-              reject(new Error(msg.reason || 'Room full or already in progress'));
+              reject(new Error(msg.reason || 'ROOM_FULL'));
             }
             return;
           }
@@ -341,7 +745,7 @@ export class OnlineRoomManager {
             return;
           }
           if (msg?.type === 'REACTION') {
-            this.onReaction(msg);
+            if (msg.fromId !== myId) this.onReaction(msg);
             return;
           }
           if (msg?.type === 'GUESS_FEEDBACK') {
@@ -361,7 +765,7 @@ export class OnlineRoomManager {
           if (!settled) {
             settled = true;
             clearTimeout(timeout);
-            reject(new Error('Disconnected from host'));
+            reject(new Error('ROOM_NOT_FOUND'));
           } else {
             const snap = this.state ? structuredClone(this.state) : null;
             const myPrevId = this.myId;
@@ -437,67 +841,7 @@ export class OnlineRoomManager {
   _handleIncomingGuest(conn) {
     conn.on('data', (msg) => {
       if (!this.state || !this.isHost) return;
-      const pid = conn.peer;
-
-      if (msg?.type === 'JOIN_HELLO') {
-        const maxPlayers = this.state.config.format === 'duel' ? 2 : 16;
-        const activeCount = this.state.players.filter((p) => p.connected).length;
-        if (this.state.phase !== 'lobby') {
-          conn.send({ type: 'JOIN_REJECTED', reason: 'Match already started' });
-          setTimeout(() => conn.close(), 120);
-          return;
-        }
-        if (activeCount >= maxPlayers) {
-          conn.send({ type: 'JOIN_REJECTED', reason: 'Room is full' });
-          setTimeout(() => conn.close(), 120);
-          return;
-        }
-
-        this.guestConns.set(pid, conn);
-        const existing = this.state.players.find((p) => p.id === pid);
-        if (existing) {
-          existing.connected = true;
-          existing.accountId = msg.accountId || existing.accountId;
-          existing.name = String(msg.name || existing.name).slice(0, 18);
-          existing.avatar = msg.avatar || existing.avatar;
-        } else {
-          this.state.players.push(
-            this._makePlayer({
-              id: pid,
-              accountId: msg.accountId || null,
-              name: msg.name,
-              avatar: msg.avatar,
-              elo: msg.elo,
-              isHost: false,
-              colorIdx: this.state.players.length,
-            })
-          );
-        }
-        this._broadcastState();
-        this.onGuestJoined(this.state);
-        return;
-      }
-
-      if (msg?.type === 'PING') {
-        conn.send({ type: 'PONG', clientSentAt: msg.clientSentAt, serverTime: Date.now() });
-        return;
-      }
-
-      if (msg?.type === 'PING_REPORT') {
-        const p = this.state.players.find((x) => x.id === pid);
-        if (p) {
-          p.pingMs = Math.max(1, Math.min(999, Number(msg.pingMs || 25)));
-          this._broadcastState();
-        }
-        return;
-      }
-
-      if (msg?.type === 'PLAYER_LEAVE') {
-        this._handleGuestDisconnect(pid);
-        return;
-      }
-
-      this._processPlayerAction(pid, msg);
+      this._handleHostPayload(conn.peer, msg, conn);
     });
 
     conn.on('close', () => this._handleGuestDisconnect(conn.peer));
@@ -514,7 +858,89 @@ export class OnlineRoomManager {
     });
   }
 
+  _handleHostPayload(pid, msg, peerConn = null) {
+    if (!this.state || !this.isHost || !msg) return;
+
+    if (msg.type === 'JOIN_HELLO') {
+      const existing = this.state.players.find((p) => p.id === pid);
+      const maxPlayers = this.state.config.format === 'duel' ? 2 : 16;
+      const activeCount = this.state.players.filter((p) => p.connected).length;
+
+      if (this.state.phase !== 'lobby' && !existing) {
+        this._sendToGuest(pid, { type: 'JOIN_REJECTED', reason: 'ROOM_IN_PROGRESS' }, peerConn);
+        if (peerConn) setTimeout(() => peerConn.close(), 120);
+        return;
+      }
+      if (activeCount >= maxPlayers && !existing) {
+        this._sendToGuest(pid, { type: 'JOIN_REJECTED', reason: 'ROOM_FULL' }, peerConn);
+        if (peerConn) setTimeout(() => peerConn.close(), 120);
+        return;
+      }
+
+      if (peerConn) this.guestConns.set(pid, peerConn);
+      if (this.rtPresenceLeaveTimers.has(pid)) {
+        clearTimeout(this.rtPresenceLeaveTimers.get(pid));
+        this.rtPresenceLeaveTimers.delete(pid);
+      }
+
+      let isNewlyJoined = false;
+      if (existing) {
+        existing.connected = true;
+        existing.accountId = msg.accountId || existing.accountId;
+        existing.name = String(msg.name || existing.name).slice(0, 18);
+        existing.avatar = msg.avatar || existing.avatar;
+      } else {
+        isNewlyJoined = true;
+        this.state.players.push(
+          this._makePlayer({
+            id: pid,
+            accountId: msg.accountId || null,
+            name: msg.name,
+            avatar: msg.avatar,
+            elo: msg.elo,
+            isHost: false,
+            colorIdx: this.state.players.length,
+          })
+        );
+      }
+      this._broadcastState();
+      if (isNewlyJoined) this.onGuestJoined(this.state);
+      return;
+    }
+
+    if (msg.type === 'SYNC_REQUEST') {
+      this._sendToGuest(pid, { type: 'ROOM_STATE', state: this.state, serverTime: Date.now() }, peerConn);
+      return;
+    }
+
+    if (msg.type === 'PING') {
+      this._sendToGuest(pid, { type: 'PONG', clientSentAt: msg.clientSentAt, serverTime: Date.now() }, peerConn);
+      return;
+    }
+
+    if (msg.type === 'PING_REPORT') {
+      const p = this.state.players.find((x) => x.id === pid);
+      if (p) {
+        p.pingMs = Math.max(1, Math.min(999, Number(msg.pingMs || 25)));
+        this._broadcastState();
+      }
+      return;
+    }
+
+    if (msg.type === 'PLAYER_LEAVE') {
+      this._handleGuestDisconnect(pid);
+      return;
+    }
+
+    this._processPlayerAction(pid, msg);
+  }
+
   _handleGuestDisconnect(peerId) {
+    if (this.rtPresenceLeaveTimers.has(peerId)) {
+      clearTimeout(this.rtPresenceLeaveTimers.get(peerId));
+      this.rtPresenceLeaveTimers.delete(peerId);
+    }
+
     const conn = this.guestConns.get(peerId);
     if (conn) {
       this.guestConns.delete(peerId);
@@ -549,6 +975,10 @@ export class OnlineRoomManager {
     clearInterval(this.pingIntervalHandle);
     this.pingIntervalHandle = setInterval(() => {
       if (!this.isHost || !this.state) return;
+      if (this.transport === 'supabase' && this.rtChannel) {
+        this._sendToAllGuests({ type: 'ROOM_STATE', state: this.state, serverTime: Date.now() });
+        return;
+      }
       this.guestConns.forEach((conn, peerId) => {
         const ice = conn.peerConnection?.iceConnectionState;
         if (!conn.open || ice === 'failed' || ice === 'closed' || ice === 'disconnected') {
@@ -561,12 +991,29 @@ export class OnlineRoomManager {
           this._handleGuestDisconnect(peerId);
         }
       });
-    }, 2000);
+    }, 2200);
   }
 
-  _broadcastState() {
-    if (!this.isHost || !this.state) return;
-    const payload = { type: 'ROOM_STATE', state: this.state, serverTime: Date.now() };
+  _sendToGuest(pid, payload, explicitConn = null) {
+    if (this.transport === 'supabase' && this.rtChannel) {
+      this.rtChannel
+        .send({ type: 'broadcast', event: 'to_guest', payload: { ...payload, targetId: pid } })
+        .catch(() => {});
+      return;
+    }
+    const conn = explicitConn || this.guestConns.get(pid);
+    if (conn?.open) {
+      try {
+        conn.send(payload);
+      } catch {}
+    }
+  }
+
+  _sendToAllGuests(payload) {
+    if (this.transport === 'supabase' && this.rtChannel) {
+      this.rtChannel.send({ type: 'broadcast', event: 'to_all', payload }).catch(() => {});
+      return;
+    }
     this.guestConns.forEach((conn) => {
       if (conn.open) {
         try {
@@ -574,6 +1021,12 @@ export class OnlineRoomManager {
         } catch {}
       }
     });
+  }
+
+  _broadcastState() {
+    if (!this.isHost || !this.state) return;
+    const payload = { type: 'ROOM_STATE', state: this.state, serverTime: Date.now() };
+    this._sendToAllGuests(payload);
     this._emitState();
   }
 
@@ -584,6 +1037,10 @@ export class OnlineRoomManager {
   _sendToHost(msg) {
     if (this.isHost) {
       this._processPlayerAction(this.myId, msg);
+    } else if (this.transport === 'supabase' && this.rtChannel) {
+      this.rtChannel
+        .send({ type: 'broadcast', event: 'to_host', payload: { ...msg, fromId: this.myId } })
+        .catch(() => {});
     } else if (this.hostConn?.open) {
       this.hostConn.send(msg);
     }
@@ -632,11 +1089,11 @@ export class OnlineRoomManager {
       color: me.color,
       ts: Date.now(),
     };
+    this.onReaction(payload);
     if (this.isHost) {
-      this.onReaction(payload);
-      this.guestConns.forEach((c) => c.open && c.send(payload));
-    } else if (this.hostConn?.open) {
-      this.hostConn.send(payload);
+      this._sendToAllGuests(payload);
+    } else {
+      this._sendToHost(payload);
     }
   }
 
@@ -814,9 +1271,7 @@ export class OnlineRoomManager {
 
     if (msg.type === 'REACTION') {
       this.onReaction(msg);
-      this.guestConns.forEach((c, id) => {
-        if (id !== pid && c.open) c.send(msg);
-      });
+      this._sendToAllGuests(msg);
       return;
     }
 
@@ -980,8 +1435,7 @@ export class OnlineRoomManager {
     if (pid === this.myId) {
       this.onGuessFeedback(payload);
     } else {
-      const conn = this.guestConns.get(pid);
-      if (conn?.open) conn.send(payload);
+      this._sendToGuest(pid, payload);
     }
   }
 
@@ -1068,6 +1522,35 @@ export class OnlineRoomManager {
   leave(notifyReset = true) {
     this._clearAllTimers();
     clearInterval(this.pingIntervalHandle);
+    clearInterval(this.rtGuestPingTimer);
+    clearInterval(this.joinRetryHandle);
+    this.pingIntervalHandle = null;
+    this.rtGuestPingTimer = null;
+    this.joinRetryHandle = null;
+
+    this.rtPresenceLeaveTimers.forEach((h) => clearTimeout(h));
+    this.rtPresenceLeaveTimers.clear();
+
+    const rtClientToClean = this.rtClient;
+    const rtChannelToClean = this.rtChannel;
+    const wasHost = this.isHost;
+    const prevMyId = this.myId;
+    const hadState = Boolean(this.state);
+
+    if (rtChannelToClean && hadState) {
+      try {
+        if (wasHost) {
+          rtChannelToClean.send({ type: 'broadcast', event: 'to_all', payload: { type: 'HOST_LEAVE' } });
+        } else {
+          rtChannelToClean.send({
+            type: 'broadcast',
+            event: 'to_host',
+            payload: { type: 'PLAYER_LEAVE', fromId: prevMyId },
+          });
+        }
+        rtChannelToClean.untrack();
+      } catch {}
+    }
 
     const peerToDestroy = this.peer;
     const connsToClose = [];
@@ -1087,6 +1570,8 @@ export class OnlineRoomManager {
       this.hostConn = null;
     }
 
+    this.transport = null;
+    this.rtChannel = null;
     this.peer = null;
     this.isHost = false;
     this.myId = null;
@@ -1094,8 +1579,13 @@ export class OnlineRoomManager {
     this.state = null;
     this.secretTracks = [];
 
-    // Briefly allow LEAVE packet to flush over SCTP before tearing down the Peer
+    // Briefly allow LEAVE packet to flush before tearing down channel / peer
     setTimeout(() => {
+      if (rtChannelToClean && rtClientToClean) {
+        try {
+          rtClientToClean.removeChannel(rtChannelToClean);
+        } catch {}
+      }
       connsToClose.forEach((c) => {
         try {
           c.close();
@@ -1106,7 +1596,7 @@ export class OnlineRoomManager {
           peerToDestroy.destroy();
         } catch {}
       }
-    }, 60);
+    }, 80);
 
     if (notifyReset) this.onStateChange(null);
   }

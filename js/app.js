@@ -3690,6 +3690,14 @@ async function startRankedQueue() {
   }
 }
 
+function formatRoomError(err) {
+  const code = String(err?.message || '');
+  if (code === 'ROOM_FULL') return t('vsRoomFullErr');
+  if (code === 'ROOM_IN_PROGRESS') return t('vsRoomInProgressErr');
+  if (code === 'ROOM_NOT_FOUND' || code === 'INVALID_CODE') return t('vsJoinErr');
+  return code || t('vsJoinErr');
+}
+
 async function createDirectRankedRoom() {
   audioEngine.playSfx('tick');
   rankedMatchmaker.cancel();
@@ -3721,7 +3729,7 @@ async function createDirectRankedRoom() {
     dom.rankedConnectStatus.textContent = '';
   } catch (err) {
     dom.rankedConnectStatus.classList.add('error');
-    dom.rankedConnectStatus.textContent = err?.message || t('vsJoinErr');
+    dom.rankedConnectStatus.textContent = formatRoomError(err);
   } finally {
     dom.rankedCreateDirectBtn.disabled = false;
   }
@@ -3754,7 +3762,7 @@ async function joinDirectRankedRoom(rawCode) {
     dom.rankedJoinInput.value = '';
   } catch (err) {
     dom.rankedConnectStatus.classList.add('error');
-    dom.rankedConnectStatus.textContent = err?.message || t('vsJoinErr');
+    dom.rankedConnectStatus.textContent = formatRoomError(err);
   } finally {
     dom.rankedJoinBtn.disabled = false;
   }
@@ -5749,7 +5757,7 @@ function bindEvents() {
       dom.onlineConnectStatus.textContent = '';
     } catch (err) {
       dom.onlineConnectStatus.classList.add('error');
-      dom.onlineConnectStatus.textContent = err?.message || t('vsJoinErr');
+      dom.onlineConnectStatus.textContent = formatRoomError(err);
     } finally {
       dom.createOnlineRoomBtn.disabled = false;
     }
@@ -5779,7 +5787,7 @@ function bindEvents() {
       dom.onlineConnectStatus.textContent = '';
     } catch (err) {
       dom.onlineConnectStatus.classList.add('error');
-      dom.onlineConnectStatus.textContent = err?.message || t('vsJoinErr');
+      dom.onlineConnectStatus.textContent = formatRoomError(err);
     } finally {
       dom.joinOnlineRoomBtn.disabled = false;
     }

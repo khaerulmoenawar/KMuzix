@@ -110,6 +110,7 @@ export class AccountService {
     this.syncTimer = null;
     this.isSyncing = false;
     this.lastSyncedAt = null;
+    this._initPromise = null;
   }
 
   subscribe(fn) {
@@ -134,7 +135,44 @@ export class AccountService {
     return Boolean(this.user?.id);
   }
 
-  async init() {
+  async ensureRealtimeClient() {
+    if (this.client) return this.client;
+    if (this._initPromise) {
+      try {
+        await this._initPromise;
+      } catch {}
+      if (this.client) return this.client;
+    }
+    const cfg = getActiveSupabaseConfig();
+    if (!cfg.url || !cfg.anonKey) return null;
+    try {
+      const sdk = await loadSupabaseSdk();
+      if (!this.client) {
+        this.client = sdk.createClient(cfg.url, cfg.anonKey, {
+          auth: {
+            persistSession: true,
+            autoRefreshToken: true,
+            detectSessionInUrl: false,
+          },
+          realtime: {
+            params: { eventsPerSecond: 20 },
+          },
+        });
+        this.mode = 'cloud';
+      }
+      return this.client;
+    } catch {
+      return null;
+    }
+  }
+
+  init() {
+    if (this._initPromise) return this._initPromise;
+    this._initPromise = this._doInit();
+    return this._initPromise;
+  }
+
+  async _doInit() {
     const cfg = getActiveSupabaseConfig();
     if (cfg.url && cfg.anonKey) {
       try {
@@ -144,6 +182,9 @@ export class AccountService {
             persistSession: true,
             autoRefreshToken: true,
             detectSessionInUrl: false,
+          },
+          realtime: {
+            params: { eventsPerSecond: 20 },
           },
         });
         this.mode = 'cloud';
