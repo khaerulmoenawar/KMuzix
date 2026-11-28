@@ -4,8 +4,8 @@ import { STAGES, DIFF_MULTIPLIERS } from './scoring.js';
 export const AI_RIVALS = {
   easy: {
     id: 'ai-easy',
-    name: 'DJ Santai',
-    avatar: '🦊',
+    name: 'Raka',
+    avatar: '🎧',
     color: '#38bdf8',
     elo: 920,
     solveRates: { easy: 0.9, medium: 0.78, hard: 0.6, expert: 0.42, impossible: 0.28 },
@@ -14,8 +14,8 @@ export const AI_RIVALS = {
   },
   pro: {
     id: 'ai-pro',
-    name: 'Vinyl Hunter',
-    avatar: '⚡',
+    name: 'Nadia',
+    avatar: '🎸',
     color: '#26cf84',
     elo: 1260,
     solveRates: { easy: 0.96, medium: 0.9, hard: 0.82, expert: 0.68, impossible: 0.5 },
@@ -24,12 +24,12 @@ export const AI_RIVALS = {
   },
   legend: {
     id: 'ai-legend',
-    name: '0.1s Cyborg',
-    avatar: '👑',
-    color: '#e5534b',
+    name: 'Reza',
+    avatar: '🎹',
+    color: '#fa2d55',
     elo: 1620,
     solveRates: { easy: 0.99, medium: 0.96, hard: 0.91, expert: 0.85, impossible: 0.72 },
-    stageRange: [0, 2], // Terrifying 0.1s–2s instincts!
+    stageRange: [0, 2], // Fast 0.1s–2s instincts
     reactionSpeed: [0.14, 0.36],
   },
 };

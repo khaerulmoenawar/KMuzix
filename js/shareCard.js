@@ -99,7 +99,7 @@ export function downloadShareCard({
     ctx.font = '600 36px "Plus Jakarta Sans", sans-serif';
     const headline = won
       ? stageIndex === 0
-        ? '0.1s INSTINCT RECOGNITION'
+        ? '0.1s INSTANT CALL'
         : 'NAMED THE TRACK'
       : 'OUT OF CLUES';
     ctx.fillText(headline, W / 2, 488);
@@ -136,7 +136,7 @@ export function downloadShareCard({
     const cols = [
       { label: 'SCORE', value: `+${score}` },
       { label: 'TIER', value: difficultyLabel.toUpperCase() },
-      { label: 'STREAK', value: `${streak}🔥` },
+      { label: 'STREAK', value: `${streak}` },
     ];
     cols.forEach((c, i) => {
       const cx = rx + 165 + i * 288;

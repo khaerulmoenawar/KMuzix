@@ -174,13 +174,36 @@ export function recordRoundStat({ won, stageIndex, difficulty, genre }) {
 
 const RANK_TIERS = [
   { tier: 'bronze', name: 'Bronze', min: 0, max: 950, icon: '●', color: '#cd7f32', hasDiv: true },
-  { tier: 'silver', name: 'Silver', min: 950, max: 1150, icon: '◈', color: '#cbd5e1', hasDiv: true },
+  { tier: 'silver', name: 'Silver', min: 950, max: 1150, icon: '◆', color: '#cbd5e1', hasDiv: true },
   { tier: 'gold', name: 'Gold', min: 1150, max: 1350, icon: '★', color: '#facc15', hasDiv: true },
   { tier: 'platinum', name: 'Platinum', min: 1350, max: 1550, icon: '✦', color: '#38bdf8', hasDiv: true },
-  { tier: 'diamond', name: 'Diamond', min: 1550, max: 1750, icon: '💎', color: '#a855f7', hasDiv: true },
-  { tier: 'master', name: 'Master', min: 1750, max: 2000, icon: '🔥', color: '#fa2d55', hasDiv: false },
-  { tier: 'grandmaster', name: 'Grandmaster', min: 2000, max: 2600, icon: '👑', color: '#ff4d8d', hasDiv: false },
+  { tier: 'diamond', name: 'Diamond', min: 1550, max: 1750, icon: '❖', color: '#a855f7', hasDiv: true },
+  { tier: 'master', name: 'Master', min: 1750, max: 2000, icon: '▲', color: '#fa2d55', hasDiv: false },
+  { tier: 'grandmaster', name: 'Grandmaster', min: 2000, max: 2600, icon: '♛', color: '#ff4d8d', hasDiv: false },
 ];
+
+export function getRankEmblemSvg(tier) {
+  const t = RANK_TIERS.find((r) => r.tier === tier) || RANK_TIERS[1];
+  const c = t.color;
+  switch (t.tier) {
+    case 'bronze':
+      return `<svg viewBox="0 0 36 36" width="32" height="32" fill="none" aria-hidden="true"><path d="M18 4L30 9.5V19C30 25.5 24.8 30.2 18 32.5C11.2 30.2 6 25.5 6 19V9.5L18 4Z" stroke="${c}" stroke-width="2" fill="${c}22"/><circle cx="18" cy="18" r="4.5" fill="${c}"/></svg>`;
+    case 'silver':
+      return `<svg viewBox="0 0 36 36" width="32" height="32" fill="none" aria-hidden="true"><path d="M18 3.5L30.5 9.5V19C30.5 25.8 25 30.6 18 33C11 30.6 5.5 25.8 5.5 19V9.5L18 3.5Z" stroke="${c}" stroke-width="2" fill="${c}1f"/><path d="M18 10L24.5 17.5L18 25L11.5 17.5L18 10Z" stroke="${c}" stroke-width="1.8" fill="${c}40"/></svg>`;
+    case 'gold':
+      return `<svg viewBox="0 0 36 36" width="32" height="32" fill="none" aria-hidden="true"><path d="M18 3L31 9.5V19C31 26 25.2 30.8 18 33.2C10.8 30.8 5 26 5 19V9.5L18 3Z" stroke="${c}" stroke-width="2" fill="${c}22"/><path d="M18 10.2L20.3 15L25.5 15.7L21.7 19.3L22.6 24.4L18 21.9L13.4 24.4L14.3 19.3L10.5 15.7L15.7 15L18 10.2Z" fill="${c}"/></svg>`;
+    case 'platinum':
+      return `<svg viewBox="0 0 36 36" width="32" height="32" fill="none" aria-hidden="true"><polygon points="18,3 31,11 31,25 18,33 5,25 5,11" stroke="${c}" stroke-width="2" fill="${c}20"/><polygon points="18,9.5 25.5,18 18,26.5 10.5,18" stroke="${c}" stroke-width="1.8" fill="${c}38"/><circle cx="18" cy="18" r="2.6" fill="${c}"/></svg>`;
+    case 'diamond':
+      return `<svg viewBox="0 0 36 36" width="32" height="32" fill="none" aria-hidden="true"><polygon points="18,3 31,15 18,33 5,15" stroke="${c}" stroke-width="2" fill="${c}24"/><path d="M5 15H31M18 3L12.5 15L18 33L23.5 15L18 3Z" stroke="${c}" stroke-width="1.5"/></svg>`;
+    case 'master':
+      return `<svg viewBox="0 0 36 36" width="32" height="32" fill="none" aria-hidden="true"><path d="M18 3L31 10V20.5C31 26.8 25.4 31.2 18 33.5C10.6 31.2 5 26.8 5 20.5V10L18 3Z" stroke="${c}" stroke-width="2.1" fill="${c}28"/><path d="M18 9.5L25.5 23.5H10.5L18 9.5Z" stroke="${c}" stroke-width="1.8" fill="${c}55"/><circle cx="18" cy="19.5" r="2.2" fill="#fff"/></svg>`;
+    case 'grandmaster':
+      return `<svg viewBox="0 0 36 36" width="32" height="32" fill="none" aria-hidden="true"><path d="M18 2.5L31.5 9.5V20.5C31.5 27.2 25.6 31.6 18 34C10.4 31.6 4.5 27.2 4.5 20.5V9.5L18 2.5Z" stroke="${c}" stroke-width="2.2" fill="${c}2d"/><path d="M10.5 23L12.5 13L18 17.5L23.5 13L25.5 23H10.5Z" stroke="#fff" stroke-width="1.6" fill="${c}"/></svg>`;
+    default:
+      return `<svg viewBox="0 0 36 36" width="32" height="32" fill="none" aria-hidden="true"><circle cx="18" cy="18" r="12" stroke="${c}" stroke-width="2"/></svg>`;
+  }
+}
 
 export function getRankBadge(eloInput) {
   const elo = Math.max(400, Math.round(Number(eloInput || 1000)));

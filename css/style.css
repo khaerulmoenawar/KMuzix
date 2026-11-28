@@ -2066,7 +2066,9 @@ html[data-theme="light"] .btn:disabled {
 .lobby-header-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 16px 18px; border-radius: var(--radius-xl); background: var(--bg-deep); border: 1px solid var(--border-strong); }
 .lobby-code-block { display: flex; flex-direction: column; }
 .lobby-code-label { font-size: 0.68rem; color: var(--text-3); letter-spacing: 0.1em; }
-.lobby-code-val { font-size: 1.8rem; font-weight: 700; letter-spacing: 0.2em; color: var(--accent); line-height: 1.15; }
+.lobby-code-val { font-size: 1.8rem; font-weight: 700; letter-spacing: 0.2em; color: var(--accent); line-height: 1.15; cursor: pointer; user-select: all; transition: transform 0.16s var(--ease-spring), opacity 0.16s; }
+.lobby-code-val:hover { opacity: 0.85; }
+.lobby-code-val:active { transform: scale3d(0.97, 0.97, 1); }
 .lobby-header-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 .lobby-section { display: flex; flex-direction: column; gap: 10px; }
@@ -3348,6 +3350,65 @@ html[data-style="arcade"] .play-disc {
   font-weight: 600;
 }
 
+.nav-tab-svg {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.acc-header-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.banner-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+}
+
+.kmode-empty-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  background: var(--accent-dim);
+  color: var(--accent);
+  margin: 0 auto 12px;
+}
+
+.cloud-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cloud-status-pill::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--gold);
+  flex-shrink: 0;
+}
+
+.cloud-status-pill.is-cloud {
+  color: var(--emerald);
+}
+
+.cloud-status-pill.is-cloud::before {
+  background: var(--emerald);
+}
+
+.stats-rank-icon svg {
+  width: 26px;
+  height: 26px;
+  display: block;
+}
+
 .ranked-hero-card {
   display: flex;
   align-items: center;
@@ -3358,7 +3419,16 @@ html[data-style="arcade"] .play-disc {
   border-radius: var(--radius-xl);
   background: var(--bg-deep);
   border: 1px solid var(--border-strong);
+  transition: border-color 0.25s ease, background 0.25s ease;
 }
+
+.ranked-hero-card[data-tier="bronze"] { background: linear-gradient(125deg, rgba(205, 127, 50, 0.11), var(--bg-deep) 56%); }
+.ranked-hero-card[data-tier="silver"] { background: linear-gradient(125deg, rgba(203, 213, 225, 0.09), var(--bg-deep) 56%); }
+.ranked-hero-card[data-tier="gold"] { background: linear-gradient(125deg, rgba(250, 204, 21, 0.11), var(--bg-deep) 56%); }
+.ranked-hero-card[data-tier="platinum"] { background: linear-gradient(125deg, rgba(56, 189, 248, 0.11), var(--bg-deep) 56%); }
+.ranked-hero-card[data-tier="diamond"] { background: linear-gradient(125deg, rgba(168, 85, 247, 0.12), var(--bg-deep) 56%); }
+.ranked-hero-card[data-tier="master"] { background: linear-gradient(125deg, rgba(250, 45, 85, 0.14), var(--bg-deep) 56%); }
+.ranked-hero-card[data-tier="grandmaster"] { background: linear-gradient(125deg, rgba(255, 77, 141, 0.17), var(--bg-deep) 56%); }
 
 .ranked-hero-left {
   display: flex;
@@ -3369,17 +3439,22 @@ html[data-style="arcade"] .play-disc {
 }
 
 .ranked-tier-emblem {
-  width: 66px;
-  height: 66px;
-  border-radius: 20px;
+  width: 64px;
+  height: 64px;
+  border-radius: 18px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 2rem;
-  background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.24), var(--surface-2));
-  border: 1.5px solid rgba(var(--accent-rgb), 0.45);
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28);
+  background: var(--surface);
+  border: 1.5px solid var(--border-strong);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.24);
   flex-shrink: 0;
+}
+
+.ranked-tier-emblem svg {
+  width: 34px;
+  height: 34px;
+  display: block;
 }
 
 .ranked-hero-identity {
@@ -3400,6 +3475,7 @@ html[data-style="arcade"] .play-disc {
 .ranked-hero-badges .mono-tag {
   font-size: 0.64rem;
   letter-spacing: 0.05em;
+  white-space: nowrap;
 }
 
 .ranked-div-row {

@@ -32,6 +32,7 @@ import {
   previewRankedStakes,
   hydrateLocalFromCloud,
   getRankBadge,
+  getRankEmblemSvg,
   recordSurvivalBest,
   resetAllStats,
   loadDailyRecord,
@@ -216,7 +217,7 @@ const state = {
     id: null,
     name: '',
     emoji: '🎧',
-    sourceTag: 'KMode Studio',
+    sourceTag: 'KMode',
     tracks: [],
     activeTab: 'search',
     importAbort: null,
@@ -617,6 +618,7 @@ const dom = {
 
   // PvP Ranked Arena, Matchmaking Radar, Leaderboard & Lobby Banners
   rankedArenaBox: $('rankedArenaBox'),
+  rankedHeroCard: $('rankedHeroCard'),
   rankedLoginStrip: $('rankedLoginStrip'),
   rankedOpenAccountBtn: $('rankedOpenAccountBtn'),
   rankedTierEmblem: $('rankedTierEmblem'),
@@ -674,6 +676,10 @@ function haptic(pattern) {
 }
 
 function showToast(msg, variant = 'default') {
+  // Keep toast stack crisp (max 2 visible at once so toasts never crowd bottom controls)
+  while (dom.toastStack.children.length >= 2) {
+    dom.toastStack.firstElementChild?.remove();
+  }
   const el = document.createElement('div');
   el.className = `toast-item ${variant}`;
   el.textContent = msg;
@@ -683,7 +689,7 @@ function showToast(msg, variant = 'default') {
     el.style.opacity = '0';
     el.style.transform = 'translateY(8px)';
     setTimeout(() => el.remove(), 260);
-  }, 2700);
+  }, 2400);
 }
 
 function escapeHtml(s) {
@@ -1479,7 +1485,7 @@ function updatePoolCountUI() {
       dom.activeFilterSummary.textContent =
         parts.length > 2 ? `${parts[0]} · ${parts[1]} +${parts.length - 2}` : parts.join(' · ');
     } else {
-      dom.activeFilterSummary.textContent = 'Filter & Mix';
+      dom.activeFilterSummary.textContent = t('filterModalTitle');
     }
   }
 }
@@ -1706,9 +1712,8 @@ function setPlayButtonVisual(mode) {
 function updateStageReadout() {
   const st = STAGES[state.stageIndex] || STAGES[0];
   const label = getStageLabel(state.stageIndex);
-  const desc = t(`stageLabel${state.stageIndex}`);
   dom.discDurationTag.textContent = label;
-  dom.statusStageBadge.textContent = `${label} · ${desc}`;
+  dom.statusStageBadge.textContent = label;
   if (!audioEngine.isPlaying) {
     dom.statusTimer.textContent = `0.00s / ${st.seconds.toFixed(st.seconds < 1 ? 2 : 1)}s`;
   }
@@ -2637,7 +2642,7 @@ function renderOnlineLobby(rs) {
 }
 
 function formatPlayerLiveStatus(p) {
-  if (p.eliminated) return { text: '💀 Out', cls: 'failed' };
+  if (p.eliminated) return { text: 'Out', cls: 'failed' };
   if (p.status === 'solved') return { text: t('vsStatusSolved', { stage: getStageLabel(p.solvedStage ?? 0) }), cls: 'solved' };
   if (p.status === 'failed') return { text: t('vsStatusFailed'), cls: 'failed' };
   if (p.status === 'typing') return { text: t('vsStatusTyping'), cls: 'typing' };
@@ -2716,7 +2721,7 @@ function renderOnlineRoundReveal(rs) {
 
   const winner = rs.players.find((p) => p.id === rs.roundWinnerId);
   const banner = winner
-    ? `<div class="vs-round-winner-banner">⚡ ${escapeHtml(
+    ? `<div class="vs-round-winner-banner">${escapeHtml(
         t('vsRoundWinner', {
           name: winner.name,
           stage: getStageLabel(winner.solvedStage ?? 0),
@@ -2732,8 +2737,8 @@ function renderOnlineRoundReveal(rs) {
         p.status === 'solved'
           ? `${getStageLabel(p.solvedStage ?? 0)} · +${p.roundPoints}`
           : p.eliminated
-          ? '💀 OUT'
-          : '✕ 0';
+          ? 'OUT'
+          : '0';
       return `<div class="vs-round-row">
         <div class="vs-round-row-left"><span>${escapeHtml(p.avatar)}</span><strong>${escapeHtml(p.name)}</strong><span class="lp-sub">(${p.score.toLocaleString()})</span></div>
         <span class="vs-round-row-right ${p.status === 'solved' ? 'solved' : 'failed'}">${escapeHtml(right)}</span>
@@ -2799,7 +2804,7 @@ function renderOnlineFinishedPodium(rs) {
       dom.vsEloDeltaBadge.classList.remove('hidden');
 
       if (res.promoted) {
-        dom.vsPromotionBanner.textContent = `🏆 ${t('rankedPromoted', { rank: res.newBadge.label })}`;
+        dom.vsPromotionBanner.textContent = t('rankedPromoted', { rank: res.newBadge.label });
         dom.vsPromotionBanner.classList.remove('hidden', 'demoted');
         launchConfetti(true);
       } else if (res.demoted) {
@@ -2814,7 +2819,7 @@ function renderOnlineFinishedPodium(rs) {
         myScore: me.score || 0,
         oppAccountId: opp?.accountId || null,
         oppName: opp?.name || 'Opponent',
-        oppAvatar: opp?.avatar || '⚡',
+        oppAvatar: opp?.avatar || '🎧',
         oppElo: opp?.elo || 1000,
         oppScore: opp?.score || 0,
         outcome,
@@ -2838,7 +2843,7 @@ function renderOnlineFinishedPodium(rs) {
   }
 
   dom.vsFinishedEyebrow.textContent = isRanked
-    ? `⚔ RANKED 1v1 · ${rs.code}${rs.forfeitWinnerId ? ' · WO' : ` · ${rs.totalRounds} ROUNDS`}`
+    ? `RANKED 1v1 · ${rs.code}${rs.forfeitWinnerId ? ' · WO' : ` · ${rs.totalRounds} ROUNDS`}`
     : `${rs.code} · ${rs.totalRounds} ROUNDS`;
 
   if (me && ((rs.forfeitWinnerId && rs.forfeitWinnerId === me.id) || (ranked[0]?.id === me.id && !isTie))) {
@@ -2853,7 +2858,7 @@ function renderOnlineFinishedPodium(rs) {
   dom.vsFinishedSubtitle.textContent =
     rs.forfeitWinnerId && me && rs.forfeitWinnerId === me.id
       ? t('rankedForfeitWin')
-      : `🏆 ${ranked[0]?.avatar || ''} ${ranked[0]?.name || ''} — ${topScore.toLocaleString()} ${t('pts')}`;
+      : `${ranked[0]?.avatar || ''} ${ranked[0]?.name || ''} · ${topScore.toLocaleString()} ${t('pts')}`;
 
   renderPodiumColumns(dom.vsPodiumStage, ranked);
   renderFinalStandingsList(dom.vsFinalStandings, ranked);
@@ -3089,7 +3094,7 @@ function endAiRound() {
       : null;
 
   const banner = winnerRow
-    ? `<div class="vs-round-winner-banner">⚡ ${escapeHtml(
+    ? `<div class="vs-round-winner-banner">${escapeHtml(
         t('vsRoundWinner', { name: winnerRow.name, stage: getStageLabel(winnerRow.stage), time: (winnerRow.ms / 1000).toFixed(1) })
       )}</div>`
     : `<div class="vs-round-winner-banner">${escapeHtml(t('vsNobodySolved'))}</div>`;
@@ -3276,6 +3281,8 @@ async function applyRestoredAccountState(restored) {
   }
 }
 
+const GUEST_USER_SVG = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`;
+
 function updateAccountHeaderUI() {
   if (!dom.accountHeaderBtn) return;
   const user = accountService.user;
@@ -3283,7 +3290,11 @@ function updateAccountHeaderUI() {
   dom.accountHeaderBtn.classList.toggle('logged-in', Boolean(user));
   dom.accHeaderDot.classList.toggle('hidden', !user);
   dom.accHeaderDot.classList.toggle('cloud', isCloud);
-  dom.accHeaderAvatar.textContent = user ? user.avatar || '🎧' : '👤';
+  if (user) {
+    dom.accHeaderAvatar.textContent = user.avatar || '🎧';
+  } else {
+    dom.accHeaderAvatar.innerHTML = GUEST_USER_SVG;
+  }
   dom.accHeaderLabel.textContent = user ? `@${user.username}` : t('accLoginBtn');
 }
 
@@ -3354,6 +3365,7 @@ function renderAccountModal() {
   const loggedIn = accountService.isLoggedIn();
 
   dom.accCloudModeBadge.textContent = isCloud ? t('accCloudBadgeOn') : t('accCloudBadgeLocal');
+  dom.accCloudModeBadge.classList.toggle('is-cloud', isCloud);
   dom.accModeSubtitle.textContent = isCloud ? t('accSubCloud') : t('accSubLocal');
 
   dom.accAuthView.classList.toggle('hidden', loggedIn);
@@ -3475,8 +3487,9 @@ function renderRankedArena() {
   const elo = stats.rankedElo || 1000;
   const badge = getRankBadge(elo);
 
-  dom.rankedTierEmblem.textContent = badge.icon;
-  dom.rankedTierEmblem.style.borderColor = badge.color;
+  dom.rankedHeroCard?.setAttribute('data-tier', badge.tier);
+  dom.rankedTierEmblem.innerHTML = getRankEmblemSvg(badge.tier);
+  dom.rankedTierEmblem.style.borderColor = `${badge.color}66`;
   dom.rankedTierName.textContent = badge.label;
   dom.rankedEloNum.textContent = `${elo.toLocaleString()} ELO`;
   dom.rankedProgressFill.style.width = `${badge.progressPct}%`;
@@ -3901,7 +3914,7 @@ function updateHud() {
     dom.hudPrimaryVal.textContent = `${state.unlimitedStreak}`;
     animateScoreValue(state.unlimitedScore);
   } else if (state.mode === 'kmode') {
-    dom.hudModePill.textContent = '✦ KMODE';
+    dom.hudModePill.textContent = 'KMODE';
     if (state.kmodeStyle === 'survival') {
       dom.hudLives.classList.remove('hidden');
       dom.hudLives.innerHTML = '';
@@ -3968,12 +3981,12 @@ function updateHud() {
   } else if (state.mode === 'online_vs' && onlineRoom.state) {
     const rs = onlineRoom.state;
     const me = onlineRoom.getMe();
-    dom.hudModePill.textContent = rs.config?.ranked ? `⚔ RANKED · ${rs.code}` : `ROOM ${rs.code}`;
+    dom.hudModePill.textContent = rs.config?.ranked ? `RANKED · ${rs.code}` : `ROOM ${rs.code}`;
     dom.hudPrimaryLabel.textContent = t('roundLabel');
     dom.hudPrimaryVal.textContent = `${rs.roundIndex + 1}/${rs.totalRounds}`;
     animateScoreValue(me?.score || 0);
   } else if (state.mode === 'ai_vs') {
-    dom.hudModePill.textContent = '1v1 VS AI';
+    dom.hudModePill.textContent = settings.lang === 'id' ? 'LATIHAN 1v1' : 'PRACTICE 1v1';
     dom.hudPrimaryLabel.textContent = t('roundLabel');
     dom.hudPrimaryVal.textContent = `${state.aiRoundIdx + 1}/${state.aiTracks.length}`;
     animateScoreValue(state.aiMeScore);
@@ -4063,11 +4076,22 @@ function renderKModeHub(showSummary = false) {
         </div>
       </div>
       <div class="kmode-card-actions">
-        <button type="button" class="btn btn-primary btn-sm" data-kact="play">▶ ${escapeHtml(t('kmodePlayBtn'))}</button>
-        <button type="button" class="kmode-card-icon-btn" data-kact="edit" title="${escapeHtml(t('kmodeEditBtn'))}">✎</button>
-        <button type="button" class="kmode-card-icon-btn" data-kact="share" title="${escapeHtml(t('kmodeShareBtn'))}">🔗</button>
-        <button type="button" class="kmode-card-icon-btn" data-kact="export" title="${escapeHtml(t('kmodeExportBtn'))}">⬇</button>
-        <button type="button" class="kmode-card-icon-btn danger" data-kact="delete" title="${escapeHtml(t('kmodeDeleteBtn'))}">✕</button>
+        <button type="button" class="btn btn-primary btn-sm" data-kact="play">
+          <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>
+          <span>${escapeHtml(t('kmodePlayBtn'))}</span>
+        </button>
+        <button type="button" class="kmode-card-icon-btn" data-kact="edit" title="${escapeHtml(t('kmodeEditBtn'))}" aria-label="${escapeHtml(t('kmodeEditBtn'))}">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+        </button>
+        <button type="button" class="kmode-card-icon-btn" data-kact="share" title="${escapeHtml(t('kmodeShareBtn'))}" aria-label="${escapeHtml(t('kmodeShareBtn'))}">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+        </button>
+        <button type="button" class="kmode-card-icon-btn" data-kact="export" title="${escapeHtml(t('kmodeExportBtn'))}" aria-label="${escapeHtml(t('kmodeExportBtn'))}">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        </button>
+        <button type="button" class="kmode-card-icon-btn danger" data-kact="delete" title="${escapeHtml(t('kmodeDeleteBtn'))}" aria-label="${escapeHtml(t('kmodeDeleteBtn'))}">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
       </div>
     `;
 
@@ -4079,7 +4103,7 @@ function renderKModeHub(showSummary = false) {
       if (window.confirm(t('kmodeDeleteConfirm', { name: pl.name }))) {
         await kmodeLibrary.deletePlaylist(pl.id);
         renderKModeHub(false);
-        showToast('✓', 'success');
+        showToast(t('kmodeDeletedToast'), 'success');
       }
     });
 
@@ -4321,7 +4345,7 @@ function openKModeStudio(playlistToEdit = null) {
   d.name = playlistToEdit?.name || '';
   d.emoji = playlistToEdit?.emoji || '🎧';
   d.emojiTouched = Boolean(playlistToEdit?.emoji);
-  d.sourceTag = playlistToEdit?.sourceTag || 'KMode Studio';
+  d.sourceTag = playlistToEdit?.sourceTag || 'KMode';
   d.tracks = playlistToEdit ? dedupeTracks(playlistToEdit.tracks) : [];
   d.activeTab = 'search';
   d.lastSearchQuery = '';
@@ -4808,7 +4832,7 @@ function renderDailyLobby() {
 
   dom.dailyDateTag.textContent = `UTC · ${today}`;
   dom.dailyCountdown.textContent = getDailyCountdown();
-  dom.dailyLobbyStreak.textContent = `${stats.dailyStreak}🔥`;
+  dom.dailyLobbyStreak.textContent = String(stats.dailyStreak);
 
   dom.dailyLobbySlots.innerHTML = '';
   DIFFICULTIES.forEach((diff, idx) => {
@@ -5207,7 +5231,7 @@ async function checkIncomingHash() {
     switchMode('versus');
     dom.rankedJoinInput.value = rankedCode;
     dom.rankedJoinInput.focus();
-    showToast(`⚔ Ranked ${rankedCode}`, 'success');
+    showToast(`Ranked · ${rankedCode}`, 'success');
     return true;
   }
 
@@ -5325,11 +5349,11 @@ function renderStatsModal() {
   const winRate = stats.played ? Math.round((stats.won / stats.played) * 100) : 0;
   const instantRate = stats.won ? Math.round(((stats.stageWins[0] || 0) / stats.won) * 100) : 0;
 
-  dom.stRankIcon.textContent = rank.icon;
+  dom.stRankIcon.innerHTML = getRankEmblemSvg(rank.tier);
   dom.stRankName.textContent = rank.label;
   dom.stVsRecordText.textContent = `Ranked: ${stats.rankedWins || 0}W - ${stats.rankedLosses || 0}L${
     stats.rankedDraws ? ` - ${stats.rankedDraws}D` : ''
-  } · VS: ${stats.vsWins}W - ${stats.vsLosses}L`;
+  }`;
   dom.stVsElo.textContent = elo.toLocaleString();
 
   dom.stPlayed.textContent = String(stats.played);
@@ -5649,10 +5673,10 @@ function bindEvents() {
         : state.unlimitedStreak;
     const modeTag =
       state.mode === 'kmode' && state.kmodeActivePlaylist
-        ? `✦ KMode (${state.kmodeActivePlaylist.name})`
+        ? `KMode (${state.kmodeActivePlaylist.name})`
         : getDiffLabel(state.track.difficulty || 'medium');
     await copyText(
-      `🎧 SongPulse · ${modeTag}\n${grid}  ${stageStr} · +${state.roundScore.toLocaleString()} pts\n🔥 Streak: ${activeStreak}`
+      `SongPulse · ${modeTag}\n${grid}  ${stageStr} · +${state.roundScore.toLocaleString()} ${t('pts')}\nStreak: ${activeStreak}`
     );
     showToast(t('copiedResult'), 'success');
   });
@@ -5770,11 +5794,14 @@ function bindEvents() {
     await copyText(url);
     showToast(t('vsCopiedInvite'), 'success');
   });
-  dom.copyRoomCodeBtn.addEventListener('click', async () => {
+  const copyCodeNow = async () => {
     if (!onlineRoom.roomCode) return;
+    audioEngine.playSfx('tick');
     await copyText(onlineRoom.roomCode);
     showToast(t('vsCopiedCode'), 'success');
-  });
+  };
+  dom.copyRoomCodeBtn.addEventListener('click', copyCodeNow);
+  dom.lobbyCodeDisplay.addEventListener('click', copyCodeNow);
   dom.leaveOnlineRoomBtn.addEventListener('click', () => {
     onlineRoom.leave();
     renderVersusHub();
@@ -6031,7 +6058,7 @@ function bindEvents() {
     const acc = total ? Math.round((won / total) * 100) : 0;
     const grade = dom.kmodeGradeBadge.textContent || 'A';
     await copyText(
-      `✦ SongPulse KMode · ${pl?.emoji || '🎧'} ${pl?.name || 'Playlist'}\n🏆 Grade ${grade} · ${won}/${total} (${acc}%) · ${state.kmodeScore.toLocaleString()} pts`
+      `SongPulse KMode · ${pl?.name || 'Playlist'}\nGrade ${grade} · ${won}/${total} (${acc}%) · ${state.kmodeScore.toLocaleString()} ${t('pts')}`
     );
     showToast(t('copiedResult'), 'success');
   });
@@ -6080,7 +6107,7 @@ function bindEvents() {
           dom.kmodeNameInput.value = `${artistName} Essentials`;
           state.kmodeDraft.name = dom.kmodeNameInput.value;
         }
-        const added = appendTracksToDraft(top15, 'KMode Studio');
+        const added = appendTracksToDraft(top15, 'KMode');
         showToast(t('kmodeImportSuccess', { count: added || top15.length }), 'success');
         handleKModeStudioSearchInput();
       } else {
@@ -6293,13 +6320,16 @@ function bindEvents() {
           e.preventDefault();
           handleNextAction();
         }
+      } else if (e.key === '/' && state.roundStatus === 'playing' && !dom.guessArea.classList.contains('hidden')) {
+        e.preventDefault();
+        dom.guessInput.focus();
       } else if (
         state.roundStatus === 'playing' &&
         e.key.length === 1 &&
         /[a-zA-Z0-9]/.test(e.key) &&
         !dom.guessArea.classList.contains('hidden')
       ) {
-        // Ultra-fluid zero-click typing directly into search!
+        // Ultra-fluid zero-click typing directly into search
         dom.guessInput.focus();
       }
     }

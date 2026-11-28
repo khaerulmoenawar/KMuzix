@@ -209,7 +209,7 @@ export function exportPlaylistToJson(playlist) {
       format: 'songpulse-kmode-v1',
       name: playlist.name,
       emoji: playlist.emoji || '🎧',
-      sourceTag: playlist.sourceTag || 'KMode Studio',
+      sourceTag: playlist.sourceTag || 'KMode',
       exportedAt: new Date().toISOString(),
       tracks: dedupeTracks(playlist.tracks),
     },
@@ -901,7 +901,7 @@ export class KModeLibrary {
     return this.playlists.find((p) => p.id === id) || null;
   }
 
-  async savePlaylist({ id = null, name, emoji = '🎧', sourceTag = 'KMode Studio', tracks = [] }) {
+  async savePlaylist({ id = null, name, emoji = '🎧', sourceTag = 'KMode', tracks = [] }) {
     const now = Date.now();
     const existing = id ? this.getById(id) : null;
     const cleanTracks = dedupeTracks(tracks);
@@ -910,7 +910,7 @@ export class KModeLibrary {
       id: existing?.id || `km_${now}_${Math.random().toString(36).slice(2, 7)}`,
       name: String(name || 'Playlist KMode').trim().slice(0, 48),
       emoji: emoji || existing?.emoji || '🎧',
-      sourceTag: sourceTag || existing?.sourceTag || 'KMode Studio',
+      sourceTag: sourceTag || existing?.sourceTag || 'KMode',
       createdAt: existing?.createdAt || now,
       updatedAt: now,
       plays: existing?.plays || 0,
