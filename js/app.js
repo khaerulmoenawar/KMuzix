@@ -3379,9 +3379,10 @@ function renderAccountModal() {
   renderAccountAvatarPickers();
 
   const cfg = getActiveSupabaseConfig();
+  dom.accCloudDetails?.classList.toggle('hidden', cfg.source === 'file');
   dom.accCloudUrlInput.value = cfg.url || '';
   dom.accCloudKeyInput.value = cfg.anonKey || '';
-  dom.accCloudDisconnectBtn.classList.toggle('hidden', !isCloud);
+  dom.accCloudDisconnectBtn.classList.toggle('hidden', !isCloud || cfg.source === 'file');
   dom.accCloudStatus.textContent = '';
   dom.accCloudStatus.classList.remove('error');
 }

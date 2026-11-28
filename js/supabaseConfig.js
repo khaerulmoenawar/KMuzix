@@ -9,15 +9,22 @@
 //
 // Catatan: Anon Key aman dipasang di frontend karena akses dilindungi Row Level Security (RLS).
 
-export const DEFAULT_SUPABASE_URL = '';
-export const DEFAULT_SUPABASE_ANON_KEY = '';
+export const DEFAULT_SUPABASE_URL = 'https://iwhponwdxqjyesrnftar.supabase.co';
+export const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_ljAgGPih1S8U4VdZNWf3VA_wa5-xJsq';
 
 const RUNTIME_KEY = 'songpulse_supabase_runtime_v1';
+
+function normalizeSupabaseUrl(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/\/rest\/v1\/?$/i, '')
+    .replace(/\/+$/, '');
+}
 
 export function getActiveSupabaseConfig() {
   if (DEFAULT_SUPABASE_URL && DEFAULT_SUPABASE_ANON_KEY) {
     return {
-      url: DEFAULT_SUPABASE_URL.trim().replace(/\/+$/, ''),
+      url: normalizeSupabaseUrl(DEFAULT_SUPABASE_URL),
       anonKey: DEFAULT_SUPABASE_ANON_KEY.trim(),
       source: 'file',
     };
@@ -28,7 +35,7 @@ export function getActiveSupabaseConfig() {
       const parsed = JSON.parse(raw);
       if (parsed?.url && parsed?.anonKey) {
         return {
-          url: String(parsed.url).trim().replace(/\/+$/, ''),
+          url: normalizeSupabaseUrl(parsed.url),
           anonKey: String(parsed.anonKey).trim(),
           source: 'runtime',
         };
@@ -39,7 +46,7 @@ export function getActiveSupabaseConfig() {
 }
 
 export function saveRuntimeSupabaseConfig(url, anonKey) {
-  const cleanUrl = String(url || '').trim().replace(/\/+$/, '');
+  const cleanUrl = normalizeSupabaseUrl(url);
   const cleanKey = String(anonKey || '').trim();
   if (!cleanUrl || !cleanKey) {
     localStorage.removeItem(RUNTIME_KEY);
