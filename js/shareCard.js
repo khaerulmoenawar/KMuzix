@@ -52,7 +52,7 @@ export function downloadShareCard({
   ctx.fillStyle = '#fa2d55';
   ctx.font = '700 30px "JetBrains Mono", monospace';
   ctx.textAlign = 'center';
-  ctx.fillText(`SONGPULSE · ${modeLabel.toUpperCase()}`, W / 2, 224);
+  ctx.fillText(`KMUSIC · ${modeLabel.toUpperCase()}`, W / 2, 224);
 
   if (dailySummary) {
     // Daily 5 Full Summary Card
@@ -170,10 +170,10 @@ export function downloadShareCard({
   ctx.textAlign = 'center';
   ctx.fillStyle = '#736c63';
   ctx.font = '600 26px "JetBrains Mono", monospace';
-  ctx.fillText('songpulse · guess the song from 0.1s', W / 2, H - 56);
+  ctx.fillText('kmusic · guess the song from 0.1s', W / 2, H - 56);
 
   const link = document.createElement('a');
-  link.download = `songpulse-score-${Date.now()}.png`;
+  link.download = `kmusic-score-${Date.now()}.png`;
   link.href = canvas.toDataURL('image/png');
   link.click();
 }

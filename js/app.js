@@ -5684,7 +5684,7 @@ function bindEvents() {
         ? `KMode (${state.kmodeActivePlaylist.name})`
         : getDiffLabel(state.track.difficulty || 'medium');
     await copyText(
-      `SongPulse · ${modeTag}\n${grid}  ${stageStr} · +${state.roundScore.toLocaleString()} ${t('pts')}\nStreak: ${activeStreak}`
+      `KMusic · ${modeTag}\n${grid}  ${stageStr} · +${state.roundScore.toLocaleString()} ${t('pts')}\nStreak: ${activeStreak}`
     );
     showToast(t('copiedResult'), 'success');
   });
@@ -5896,7 +5896,7 @@ function bindEvents() {
     if (!rec) return;
     const icons = rec.results.map((r) => (r.won ? STAGES[r.stageIndex].emoji : '❌')).join('');
     await copyText(
-      `🎧 SongPulse Daily 5 (${rec.dateKey})\n${icons}  ${rec.results.filter((r) => r.won).length}/5 · ${rec.totalScore.toLocaleString()} / 6,000 pts`
+      `KMusic Daily 5 (${rec.dateKey})\n${icons}  ${rec.results.filter((r) => r.won).length}/5 · ${rec.totalScore.toLocaleString()} / 6,000 pts`
     );
     showToast(t('copiedResult'), 'success');
   });
@@ -6066,7 +6066,7 @@ function bindEvents() {
     const acc = total ? Math.round((won / total) * 100) : 0;
     const grade = dom.kmodeGradeBadge.textContent || 'A';
     await copyText(
-      `SongPulse KMode · ${pl?.name || 'Playlist'}\nGrade ${grade} · ${won}/${total} (${acc}%) · ${state.kmodeScore.toLocaleString()} ${t('pts')}`
+      `KMusic KMode · ${pl?.name || 'Playlist'}\nGrade ${grade} · ${won}/${total} (${acc}%) · ${state.kmodeScore.toLocaleString()} ${t('pts')}`
     );
     showToast(t('copiedResult'), 'success');
   });
