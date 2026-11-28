@@ -61,6 +61,10 @@
         <button id="navSurvival" class="mode-tab" data-mode="survival" type="button">
           <span data-i18n="navSurvival">Survival</span>
         </button>
+        <button id="navKMode" class="mode-tab mode-tab-kmode" data-mode="kmode" type="button">
+          <span class="kmode-spark" aria-hidden="true">✦</span>
+          <span data-i18n="navKMode">KMode</span>
+        </button>
         <button id="navVersus" class="mode-tab mode-tab-vs" data-mode="versus" type="button">
           <span id="onlineLiveDot" class="tab-dot online-dot hidden" aria-hidden="true"></span>
           <span data-i18n="navVersus">Online VS</span>
@@ -191,6 +195,107 @@
 
           <div class="action-row">
             <button id="startSurvivalBtn" class="btn btn-primary btn-lg" type="button" data-i18n="survivalStart">Mulai Survival</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ VIEW: KMODE (PERSONAL PLAYLIST ARENA) ============ -->
+      <section id="kmodeView" class="panel-view hidden" aria-label="KMode Personal Playlist Arena">
+        <div class="console-card wide-panel kmode-hub-card">
+          <!-- Hub Main Content -->
+          <div id="kmodeHubBox" class="kmode-hub-box">
+            <div class="panel-eyebrow">
+              <span class="mono-tag kmode-tag">✦ KMODE · MY PLAYLIST ARENA</span>
+              <span id="kmodeVaultCount" class="rank-pill mono">0 Playlists</span>
+            </div>
+            <h1 class="panel-title" data-i18n="kmodeTitle">KMode</h1>
+            <p class="panel-subtitle" data-i18n="kmodeSubtitle">Mainkan tebak lagu 0,1 detik khusus dari playlist pribadimu — buat di SongPulse atau import dari Spotify, Apple Music, YouTube Music, Deezer &amp; CSV.</p>
+
+            <!-- Session Mode Selector + Primary Create/Import CTA -->
+            <div class="kmode-top-controls">
+              <div class="seg-group kmode-style-seg" id="kmodeStyleSeg">
+                <button type="button" class="seg-btn active" data-kstyle="endless" data-i18n="kmodeStyleEndless">Acak Tanpa Habis</button>
+                <button type="button" class="seg-btn" data-kstyle="fullrun" data-i18n="kmodeStyleFullrun">Tantangan Penuh</button>
+                <button type="button" class="seg-btn" data-kstyle="survival" data-i18n="kmodeStyleSurvival">Survival 3 Nyawa</button>
+              </div>
+              <button id="kmodeCreateBtn" class="btn btn-primary btn-lg" type="button" data-i18n="kmodeCreateBtn">+ Buat / Import Playlist</button>
+            </div>
+
+            <!-- Empty Vault State (shown when user has 0 playlists) -->
+            <div id="kmodeEmptyState" class="kmode-empty-state hidden">
+              <div class="kmode-empty-icon" aria-hidden="true">💿</div>
+              <h2 data-i18n="kmodeEmptyTitle">Brankas KMode Siap Diisi</h2>
+              <p data-i18n="kmodeEmptyDesc">Susun playlist dari 100 juta+ lagu Apple Music, import link Deezer/Apple/Spotify/YouTube, atau upload file CSV/TXT — atau langsung coba pakai Starter Pack di bawah.</p>
+            </div>
+
+            <!-- User's Saved Playlists Grid -->
+            <div id="kmodeListSection" class="kmode-section hidden">
+              <div class="kmode-section-head">
+                <h2 class="section-mini-title" data-i18n="kmodeMyPlaylists">Playlist Kamu</h2>
+              </div>
+              <div id="kmodePlaylistGrid" class="kmode-playlist-grid"></div>
+            </div>
+
+            <!-- 1-Click Starter Packs -->
+            <div class="kmode-section kmode-starters-wrap">
+              <h2 class="section-mini-title" data-i18n="kmodeStartersTitle">Starter Pack Siap Main (1 Klik)</h2>
+              <div id="kmodeStartersGrid" class="kmode-starters-grid">
+                <button type="button" class="kmode-starter-chip" data-starter="indo">
+                  <span class="starter-em">🌙</span>
+                  <div>
+                    <strong data-i18n="kmodeStarterIndo">Indo Galau &amp; Nostalgia</strong>
+                    <span class="mono">20 lagu</span>
+                  </div>
+                </button>
+                <button type="button" class="kmode-starter-chip" data-starter="global">
+                  <span class="starter-em">🔥</span>
+                  <div>
+                    <strong data-i18n="kmodeStarterGlobal">Global Intro Ikonik</strong>
+                    <span class="mono">20 lagu</span>
+                  </div>
+                </button>
+                <button type="button" class="kmode-starter-chip" data-starter="kpopjpop">
+                  <span class="starter-em">⚡</span>
+                  <div>
+                    <strong data-i18n="kmodeStarterKpopJpop">K-Pop &amp; Anime Vibes</strong>
+                    <span class="mono">20 lagu</span>
+                  </div>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- KMode Full-Run / Survival Mastery Summary -->
+          <div id="kmodeSummaryBox" class="kmode-summary-box hidden">
+            <div class="panel-eyebrow">
+              <span class="mono-tag kmode-tag" data-i18n="kmodeSummaryEyebrow">✦ KMODE MASTERY SELESAI</span>
+            </div>
+            <div id="kmodeGradeBadge" class="kmode-grade-badge mono">S+</div>
+            <h2 id="kmodeSummaryTitle" class="panel-title">Playlist Name</h2>
+            <p id="kmodeSummarySub" class="panel-subtitle"></p>
+
+            <div class="daily-meta-strip">
+              <div class="meta-metric">
+                <span class="meta-label" data-i18n="scoreLabel">Skor</span>
+                <strong id="kmodeSumScore" class="meta-value mono">0</strong>
+              </div>
+              <div class="meta-metric">
+                <span class="meta-label" data-i18n="kmodeSummaryAccuracy">Akurasi</span>
+                <strong id="kmodeSumAccuracy" class="meta-value mono">0%</strong>
+              </div>
+              <div class="meta-metric">
+                <span class="meta-label" data-i18n="kmodeSummaryInstinct">Insting 0,1d</span>
+                <strong id="kmodeSumInstinct" class="meta-value mono">0</strong>
+              </div>
+            </div>
+
+            <div id="kmodeSummaryHistory" class="breakdown-list"></div>
+
+            <div class="action-row">
+              <button id="kmodePlayAgainBtn" class="btn btn-primary btn-lg" type="button" data-i18n="kmodeSummaryPlayAgain">Main Lagi</button>
+              <button id="kmodeSummaryShareBtn" class="btn btn-secondary" type="button" data-i18n="shareResult">Bagikan hasil</button>
+              <button id="kmodeSummaryBackBtn" class="btn btn-ghost" type="button" data-i18n="kmodeSummaryBack">Kembali ke KMode</button>
+            </div>
           </div>
         </div>
       </section>
@@ -449,6 +554,26 @@
             <button id="rerollBtn" class="toolbar-pill" type="button" title="New song">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
               <span data-i18n="newSong">Acak Baru</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- KMode Active Playlist Stage Toolbar -->
+        <div id="kmodeActiveBar" class="stage-toolbar kmode-active-bar hidden">
+          <div class="toolbar-pill toolbar-accent kmode-active-pill">
+            <span id="kmodeActiveEmoji" aria-hidden="true">🎧</span>
+            <span id="kmodeActiveName">KMode Playlist</span>
+            <span id="kmodeActiveMeta" class="toolbar-count mono">1 / 20</span>
+          </div>
+          <div class="toolbar-right-group">
+            <button id="kmodeShareActiveBtn" class="toolbar-pill" type="button">
+              <span data-i18n="kmodeShareBtn">Bagikan</span>
+            </button>
+            <button id="kmodeRerollBtn" class="toolbar-pill" type="button">
+              <span data-i18n="newSong">Acak Baru</span>
+            </button>
+            <button id="kmodeSwitchPlaylistBtn" class="toolbar-pill" type="button">
+              <span data-i18n="kmodeActiveSwitch">Ganti Playlist</span>
             </button>
           </div>
         </div>
@@ -944,6 +1069,123 @@
           <button type="button" class="chip-btn" data-artist="Juicy Luicy">Juicy Luicy</button>
           <button type="button" class="chip-btn" data-artist="Sabrina Carpenter">Sabrina Carpenter</button>
           <button type="button" class="chip-btn" data-artist="Oasis">Oasis</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ MODAL: KMODE PLAYLIST STUDIO (BUILD + MULTI-PLATFORM IMPORT) ============ -->
+  <div id="kmodeEditorModal" class="modal-backdrop hidden" aria-hidden="true">
+    <div class="modal-dialog kmode-studio-dialog" role="dialog" aria-modal="true" aria-labelledby="kmodeStudioHeading">
+      <div class="modal-header">
+        <div>
+          <h2 id="kmodeStudioHeading" data-i18n="kmodeStudioTitle">Studio Playlist KMode</h2>
+          <span id="kmodeDraftCount" class="modal-sub-count mono">0 lagu</span>
+        </div>
+        <button class="icon-btn close-modal" data-close="kmodeEditorModal" type="button" aria-label="Close">&times;</button>
+      </div>
+
+      <div class="modal-body kmode-studio-body">
+        <!-- Playlist Identity (Name + Emoji Picker) -->
+        <div class="kmode-identity-row">
+          <div id="kmodeEmojiPicker" class="kmode-emoji-picker"></div>
+          <input
+            id="kmodeNameInput"
+            class="kmode-name-input"
+            type="text"
+            maxlength="48"
+            autocomplete="off"
+            data-i18n-placeholder="kmodeNamePlaceholder"
+            placeholder="Nama playlist (mis. Galau Tengah Malam)..."
+          >
+        </div>
+
+        <!-- Studio Tabs: Search | Import Link | Text & File -->
+        <div class="seg-group kmode-studio-tabs" id="kmodeStudioTabs">
+          <button type="button" class="seg-btn active" data-ktab="search" data-i18n="kmodeTabSearch">Cari Lagu</button>
+          <button type="button" class="seg-btn" data-ktab="link" data-i18n="kmodeTabLink">Import Link</button>
+          <button type="button" class="seg-btn" data-ktab="text" data-i18n="kmodeTabText">Teks &amp; File</button>
+        </div>
+
+        <!-- TAB 1: Built-in Apple Music 100M+ Search -->
+        <div id="kmodeTabSearch" class="kmode-tab-pane">
+          <div class="kmode-search-row">
+            <input
+              id="kmodeSearchInput"
+              type="text"
+              autocomplete="off"
+              spellcheck="false"
+              data-i18n-placeholder="kmodeSearchPlaceholder"
+              placeholder="Cari judul lagu, artis, atau album di Apple Music..."
+            >
+            <button id="kmodeAddArtistTopBtn" class="btn btn-secondary btn-sm hidden" type="button">+ Top 15</button>
+          </div>
+          <div id="kmodeSearchResults" class="kmode-results-list">
+            <div class="kmode-search-empty" data-i18n="kmodeSearchHint">Ketik minimal 2 huruf untuk mencari dari 100 juta+ lagu studio asli.</div>
+          </div>
+        </div>
+
+        <!-- TAB 2: Smart Multi-Platform URL Importer -->
+        <div id="kmodeTabLink" class="kmode-tab-pane hidden">
+          <form id="kmodeLinkForm" class="custom-artist-form">
+            <input
+              id="kmodeLinkInput"
+              type="text"
+              autocomplete="off"
+              spellcheck="false"
+              data-i18n-placeholder="kmodeLinkPlaceholder"
+              placeholder="Tempel link playlist Deezer, album/lagu Apple Music, link Spotify/YouTube..."
+            >
+            <button id="kmodeLinkSubmitBtn" class="btn btn-primary" type="submit" data-i18n="kmodeLinkBtn">Import Link</button>
+          </form>
+          <p class="kmode-micro-hint" data-i18n="kmodeLinkHints">Langsung jalan untuk: Playlist Publik Deezer · Album &amp; Lagu Apple Music · Link Lagu Spotify · Link YouTube / YT Music · Link Share KMode.</p>
+          <div id="kmodeLinkGuideCard" class="kmode-guide-card hidden"></div>
+        </div>
+
+        <!-- TAB 3: Text List + Drag-and-Drop File (.csv / .txt / .m3u / .json) -->
+        <div id="kmodeTabText" class="kmode-tab-pane hidden">
+          <label id="kmodeDropzone" class="kmode-dropzone">
+            <input id="kmodeFileInput" type="file" accept=".csv,.txt,.m3u,.m3u8,.tsv,.json" class="hidden">
+            <strong data-i18n="kmodeDropTitle">Tarik file .csv, .txt, .m3u, .m3u8, atau .json ke sini — atau klik pilih file</strong>
+            <span data-i18n="kmodeDropSub">Mendukung CSV Exportify Spotify, export Apple Music, TuneMyMusic, Soundiiz &amp; backup JSON KMode.</span>
+          </label>
+          <textarea
+            id="kmodePasteArea"
+            class="kmode-paste-area"
+            rows="4"
+            spellcheck="false"
+            data-i18n-placeholder="kmodePastePlaceholder"
+            placeholder="Atau tempel daftar lagu (1 lagu per baris) atau link Spotify / YouTube / Apple Music..."
+          ></textarea>
+          <div class="kmode-paste-actions">
+            <button id="kmodeImportTextBtn" class="btn btn-primary btn-sm" type="button" data-i18n="kmodeImportTextBtn">Cocokkan &amp; Import Lagu</button>
+          </div>
+        </div>
+
+        <!-- Live Import Progress Bar -->
+        <div id="kmodeImportProgress" class="kmode-progress-box hidden">
+          <div class="kmode-progress-head">
+            <span id="kmodeProgressText" class="mono">Matching 0 / 0...</span>
+            <button id="kmodeCancelImportBtn" class="text-btn danger" type="button" data-i18n="kmodeCancelImport">Batal</button>
+          </div>
+          <div class="kmode-progress-track">
+            <div id="kmodeProgressFill" class="kmode-progress-fill" style="width:0%"></div>
+          </div>
+        </div>
+
+        <!-- Draft Playlist Tracklist -->
+        <div class="kmode-tracklist-section">
+          <div class="kmode-section-head">
+            <h3 class="section-mini-title"><span data-i18n="kmodeTracklistTitle">Daftar Lagu di Playlist</span> (<span id="kmodeDraftInlineCount">0</span>)</h3>
+            <button id="kmodeClearTracksBtn" class="text-btn danger hidden" type="button" data-i18n="kmodeClearTracks">Kosongkan</button>
+          </div>
+          <div id="kmodeDraftList" class="kmode-draft-list"></div>
+        </div>
+
+        <!-- Studio Footer Actions -->
+        <div class="filter-modal-footer kmode-studio-footer">
+          <button id="kmodeSaveOnlyBtn" class="btn btn-secondary btn-sm" type="button" data-i18n="kmodeSaveOnly">Simpan</button>
+          <button id="kmodeSaveAndPlayBtn" class="btn btn-primary btn-sm" type="button" data-i18n="kmodeSaveAndPlay">Simpan &amp; Mainkan KMode</button>
         </div>
       </div>
     </div>

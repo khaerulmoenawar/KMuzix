@@ -289,7 +289,7 @@ html[data-spotlight="simple"] .spotlight-beam {
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
-  max-width: 960px;
+  max-width: 996px;
   margin: 0 auto;
   padding: 0 20px;
   transition: max-width 0.42s var(--ease-spring);
@@ -447,6 +447,16 @@ html[data-layout="tight"] .play-disc {
 
 .mode-tab.active {
   color: var(--text);
+}
+
+.mode-tab-kmode .kmode-spark {
+  color: var(--accent);
+  font-size: 0.78rem;
+  line-height: 1;
+}
+
+.mode-tab-kmode.active .kmode-spark {
+  text-shadow: 0 0 10px rgba(var(--accent-rgb), 0.55);
 }
 
 .tab-dot {
@@ -1578,11 +1588,11 @@ html[data-theme="light"] .btn:disabled {
 }
 
 .btn:not(:disabled):hover {
-  transform: translate3d(0, -1.5px, 0);
+  transform: scale3d(1.012, 1.012, 1);
 }
 
 .btn:not(:disabled):active {
-  transform: scale3d(0.97, 0.97, 1);
+  transform: scale3d(0.975, 0.975, 1);
 }
 
 .btn-primary {
@@ -2572,6 +2582,588 @@ html[data-style="arcade"] .play-disc {
 }
 
 /* ==========================================================================
+   KMode — Personal Playlist Arena & Multi-Platform Studio (Apple Music Pink)
+   ========================================================================== */
+
+.kmode-tag {
+  background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.24), rgba(var(--accent-rgb), 0.1));
+  border: 1px solid rgba(var(--accent-rgb), 0.34);
+}
+
+.kmode-top-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 24px;
+}
+
+.kmode-style-seg {
+  max-width: 470px;
+  width: 100%;
+}
+
+.kmode-empty-state {
+  padding: 26px 20px;
+  border-radius: var(--radius-xl);
+  background: var(--bg-deep);
+  border: 1px dashed rgba(var(--accent-rgb), 0.34);
+  margin-bottom: 22px;
+}
+
+.kmode-empty-icon {
+  font-size: 2.3rem;
+  line-height: 1;
+  margin-bottom: 8px;
+}
+
+.kmode-empty-state h2 {
+  margin: 0 0 6px;
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+}
+
+.kmode-empty-state p {
+  margin: 0 auto;
+  max-width: 480px;
+  font-size: 0.85rem;
+  color: var(--text-2);
+}
+
+.kmode-section {
+  text-align: left;
+  margin-bottom: 20px;
+}
+
+.kmode-section:last-child {
+  margin-bottom: 0;
+}
+
+.kmode-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.kmode-section-head .section-mini-title {
+  margin: 0;
+}
+
+.kmode-playlist-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(255px, 1fr));
+  gap: 12px;
+}
+
+.kmode-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: var(--radius-xl);
+  background: var(--bg-deep);
+  border: 1px solid var(--border);
+  transition: transform 0.22s var(--ease-spring), border-color 0.2s, box-shadow 0.22s;
+}
+
+.kmode-card:hover {
+  transform: translate3d(0, -3px, 0);
+  border-color: rgba(var(--accent-rgb), 0.45);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
+}
+
+.kmode-card-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.kmode-collage {
+  width: 62px;
+  height: 62px;
+  border-radius: 14px;
+  overflow: hidden;
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.22), var(--surface-2));
+  border: 1px solid var(--border-strong);
+}
+
+.kmode-collage.single {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.75rem;
+}
+
+.kmode-collage img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.kmode-card-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.kmode-card-title {
+  margin: 0 0 4px;
+  font-family: var(--font-display);
+  font-size: 1rem;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kmode-card-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 0.75rem;
+  color: var(--text-2);
+}
+
+.kmode-source-pill {
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 0.67rem;
+  font-weight: 700;
+  color: var(--text-2);
+}
+
+.kmode-best-line {
+  margin-top: 4px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.kmode-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.kmode-card-actions .btn-primary {
+  flex: 1;
+}
+
+.kmode-card-icon-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: 0.85rem;
+  transition: transform 0.16s var(--ease-spring), border-color 0.16s, color 0.16s, background-color 0.16s;
+}
+
+.kmode-card-icon-btn:hover {
+  transform: translate3d(0, -1px, 0);
+  border-color: var(--border-strong);
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.kmode-card-icon-btn.danger:hover {
+  border-color: rgba(239, 68, 68, 0.5);
+  color: var(--coral);
+}
+
+.kmode-starters-wrap {
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.kmode-starters-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.kmode-starter-chip {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  text-align: left;
+  transition: transform 0.2s var(--ease-spring), border-color 0.18s, background-color 0.18s;
+}
+
+.kmode-starter-chip:hover {
+  transform: translate3d(0, -2px, 0);
+  border-color: rgba(var(--accent-rgb), 0.5);
+  background: var(--accent-dim);
+}
+
+.starter-em {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: var(--bg-deep);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.15rem;
+  flex-shrink: 0;
+}
+
+.kmode-starter-chip strong {
+  display: block;
+  font-size: 0.84rem;
+  color: var(--text);
+}
+
+.kmode-starter-chip span.mono {
+  font-size: 0.72rem;
+  color: var(--text-3);
+}
+
+/* KMode Active Stage Toolbar */
+.kmode-active-bar {
+  margin-bottom: 12px;
+}
+
+.kmode-active-pill {
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.kmode-active-pill #kmodeActiveName {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 240px;
+}
+
+/* KMode Mastery Finale Summary */
+.kmode-grade-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 84px;
+  height: 84px;
+  margin: 6px auto 12px;
+  border-radius: 26px;
+  font-family: var(--font-display);
+  font-size: 2.3rem;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  background: linear-gradient(135deg, var(--accent), #ff6b8b);
+  color: #ffffff;
+  box-shadow: 0 14px 36px rgba(var(--accent-rgb), 0.42);
+}
+
+.kmode-grade-badge.grade-gold {
+  background: linear-gradient(135deg, #facc15, #f97316);
+  color: #160c02;
+  box-shadow: 0 14px 36px rgba(250, 204, 21, 0.38);
+}
+
+/* KMode Playlist Studio Modal */
+.kmode-studio-dialog {
+  max-width: 660px;
+}
+
+.kmode-studio-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.kmode-identity-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.kmode-emoji-picker {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.kmode-emoji-opt {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1rem;
+  background: var(--bg-deep);
+  border: 1px solid var(--border);
+  transition: transform 0.16s var(--ease-bounce), border-color 0.16s, background-color 0.16s;
+}
+
+.kmode-emoji-opt:hover {
+  transform: scale3d(1.08, 1.08, 1);
+  border-color: var(--border-strong);
+}
+
+.kmode-emoji-opt.active {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+}
+
+.kmode-name-input {
+  flex: 1;
+  min-width: 190px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-deep);
+  border: 1px solid var(--border-strong);
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+.kmode-studio-tabs {
+  width: 100%;
+}
+
+.kmode-tab-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.kmode-search-row {
+  display: flex;
+  gap: 8px;
+}
+
+.kmode-search-row input {
+  flex: 1;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-deep);
+  border: 1px solid var(--border-strong);
+  font-size: 0.9rem;
+}
+
+.kmode-results-list,
+.kmode-draft-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 205px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.kmode-search-empty {
+  padding: 16px 12px;
+  text-align: center;
+  font-size: 0.82rem;
+  color: var(--text-3);
+  border-radius: var(--radius-md);
+  background: var(--bg-deep);
+  border: 1px solid var(--border);
+}
+
+.kmode-track-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-deep);
+  border: 1px solid var(--border);
+}
+
+.kmode-track-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.kmode-track-thumb {
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  object-fit: cover;
+  background: var(--surface-2);
+  flex-shrink: 0;
+}
+
+.kmode-track-info {
+  min-width: 0;
+}
+
+.kmode-track-info strong {
+  display: block;
+  font-size: 0.84rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kmode-track-info span {
+  display: block;
+  font-size: 0.74rem;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kmode-micro-hint {
+  margin: 0;
+  font-size: 0.76rem;
+  color: var(--text-3);
+  line-height: 1.45;
+}
+
+.kmode-guide-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-lg);
+  background: var(--accent-dim);
+  border: 1px solid rgba(var(--accent-rgb), 0.4);
+  font-size: 0.82rem;
+}
+
+.kmode-guide-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.kmode-guide-thumb {
+  width: 46px;
+  height: 46px;
+  border-radius: 10px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.kmode-guide-card ul {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text-2);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.kmode-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 16px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-deep);
+  border: 1.5px dashed var(--border-strong);
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.18s, background-color 0.18s;
+}
+
+.kmode-dropzone:hover,
+.kmode-dropzone.drag-over {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+}
+
+.kmode-dropzone strong {
+  font-size: 0.83rem;
+  color: var(--text);
+}
+
+.kmode-dropzone span {
+  font-size: 0.73rem;
+  color: var(--text-3);
+}
+
+.kmode-paste-area {
+  width: 100%;
+  padding: 11px 13px;
+  border-radius: var(--radius-md);
+  background: var(--bg-deep);
+  border: 1px solid var(--border-strong);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  line-height: 1.5;
+  resize: vertical;
+  color: var(--text);
+}
+
+.kmode-paste-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.kmode-progress-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-deep);
+  border: 1px solid rgba(var(--accent-rgb), 0.36);
+}
+
+.kmode-progress-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.75rem;
+  color: var(--accent);
+}
+
+.kmode-progress-track {
+  height: 7px;
+  border-radius: 99px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.kmode-progress-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: var(--accent);
+  transition: width 0.22s ease;
+}
+
+.kmode-tracklist-section {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.kmode-studio-footer {
+  gap: 8px;
+}
+
+/* ==========================================================================
    Adaptive Low-End & Mobile GPU Mode (Zero Blur Overhead · Locked 60/120fps)
    ========================================================================== */
 
@@ -2635,7 +3227,11 @@ html[data-theme="light"][data-perf="lite"] .console-card {
   .online-landing-grid,
   .ruleset-grid,
   .ai-cards-grid,
-  .filter-selects-grid { grid-template-columns: 1fr; }
+  .filter-selects-grid,
+  .kmode-starters-grid,
+  .kmode-playlist-grid { grid-template-columns: 1fr; }
+
+  .kmode-active-pill #kmodeActiveName { max-width: 145px; }
 
   .vs-duel-bar { gap: 6px; padding: 9px 10px; }
   .duel-avatar { width: 32px; height: 32px; font-size: 0.96rem; }

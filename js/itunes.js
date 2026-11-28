@@ -12,7 +12,7 @@ const lookupCache = new Map();
 
 function cleanTitle(t) {
   return String(t || '')
-    .replace(/\s*\((?:Remastered|Remaster|Radio Edit|Single Version|Album Version|Original Mix|Explicit|Clean|Deluxe)[^)]*\)/gi, '')
+    .replace(/\s*\((?:\d{4}\s+)?(?:Remastered|Remaster|Radio Edit|Single Version|Album Version|Original Mix|Explicit|Clean|Deluxe)[^)]*\)/gi, '')
     .replace(/\s*-\s*(?:\d{4}\s*)?(?:Remaster(?:ed)?|Single Version|Radio Edit).*$/i, '')
     .trim();
 }
@@ -26,7 +26,7 @@ function eraFromYear(year) {
   return '2020s';
 }
 
-function mapItunesItem(item, fallbackDifficulty = 'medium') {
+export function mapItunesItem(item, fallbackDifficulty = 'medium') {
   const year = item.releaseDate ? Number(String(item.releaseDate).slice(0, 4)) : 2020;
   return {
     id: item.trackId,
@@ -72,6 +72,166 @@ export async function lookupTrackById(trackId) {
   } catch {
     return null;
   }
+}
+
+export async function lookupTracksByIds(ids = [], { signal } = {}) {
+  const cleanIds = [...new Set(ids.map((id) => String(id).replace(/\D/g, '')).filter(Boolean))];
+  if (!cleanIds.length) return [];
+
+  const foundMap = new Map();
+  const missing = [];
+  for (const id of cleanIds) {
+    if (lookupCache.has(id)) foundMap.set(id, lookupCache.get(id));
+    else missing.push(id);
+  }
+
+  // Apple iTunes Lookup supports comma-separated batches cleanly
+  const CHUNK = 75;
+  for (let i = 0; i < missing.length; i += CHUNK) {
+    if (signal?.aborted) break;
+    const batch = missing.slice(i, i + CHUNK);
+    try {
+      const res = await fetch(`https://itunes.apple.com/lookup?id=${batch.join(',')}`, { signal });
+      if (!res.ok) continue;
+      const data = await res.json();
+      for (const item of data.results || []) {
+        if (item.kind !== 'song' || !item.previewUrl || !item.trackId) continue;
+        const mapped = mapItunesItem(item);
+        const key = String(mapped.id);
+        lookupCache.set(key, mapped);
+        foundMap.set(key, mapped);
+      }
+    } catch {
+      // Ignore transient batch error
+    }
+  }
+
+  return cleanIds.map((id) => foundMap.get(id)).filter(Boolean);
+}
+
+export async function lookupAppleMusicCollection(collectionId, { country = 'ID', signal } = {}) {
+  const cleanId = String(collectionId || '').replace(/\D/g, '');
+  if (!cleanId) return { name: '', tracks: [] };
+  const tryLookup = async (ctry) => {
+    const res = await fetch(
+      `https://itunes.apple.com/lookup?id=${encodeURIComponent(cleanId)}&entity=song&country=${ctry}&limit=150`,
+      { signal }
+    );
+    if (!res.ok) return null;
+    return res.json();
+  };
+
+  let data = await tryLookup(country).catch(() => null);
+  if (!data?.results?.length && country !== 'US') {
+    data = await tryLookup('US').catch(() => null);
+  }
+  if (!data?.results?.length) return { name: '', tracks: [] };
+
+  const collectionRow = data.results.find((r) => r.wrapperType === 'collection');
+  const seen = new Set();
+  const tracks = [];
+  for (const item of data.results) {
+    if (item.kind !== 'song' || !item.previewUrl || !item.trackName) continue;
+    const mapped = mapItunesItem(item);
+    const sig = `${normalizeText(mapped.title)}::${normalizeText(mapped.artist)}`;
+    if (seen.has(sig)) continue;
+    seen.add(sig);
+    lookupCache.set(String(mapped.id), mapped);
+    tracks.push(mapped);
+  }
+
+  const name = collectionRow
+    ? `${collectionRow.collectionName || ''}${collectionRow.artistName ? ` — ${collectionRow.artistName}` : ''}`
+    : '';
+  return { name: name.trim(), tracks };
+}
+
+export async function resolveSongQuery({ title = '', artist = '', rawQuery = '', country = 'ID', signal } = {}) {
+  const cleanQTitle = cleanTitle(title) || String(title || '').trim();
+  const cleanQArtist = String(artist || '').trim();
+  const term = cleanQArtist && cleanQTitle
+    ? `${cleanQTitle} ${cleanQArtist}`
+    : String(rawQuery || cleanQTitle || cleanQArtist).trim();
+  if (term.length < 2) return null;
+
+  const nTitle = normalizeText(cleanQTitle || rawQuery);
+  const nArtist = normalizeText(cleanQArtist);
+
+  const scoreItem = (item) => {
+    if (item.kind !== 'song' || !item.previewUrl || !item.trackName) return -1;
+    const blob = `${item.trackName} ${item.collectionName || ''} ${item.artistName || ''}`;
+    if (BAD_PATTERNS.test(blob)) return -1;
+    if (item.trackTimeMillis && item.trackTimeMillis < 45000) return -1;
+
+    const itTitle = normalizeText(cleanTitle(item.trackName) || item.trackName);
+    const itArtist = normalizeText(item.artistName);
+    let score = 10;
+
+    if (nTitle) {
+      if (itTitle === nTitle) score += 60;
+      else if (itTitle.includes(nTitle) || nTitle.includes(itTitle)) score += 35;
+      else {
+        const words = nTitle.split(' ').filter((w) => w.length > 1);
+        const hits = words.filter((w) => itTitle.includes(w)).length;
+        if (words.length) score += Math.round((hits / words.length) * 28);
+      }
+    }
+
+    if (nArtist) {
+      const firstArtist = nArtist.split(/[,;&/]/)[0].trim();
+      if (itArtist === nArtist || itArtist === firstArtist) score += 55;
+      else if (itArtist.includes(firstArtist) || firstArtist.includes(itArtist)) score += 38;
+      else {
+        const aWords = firstArtist.split(' ').filter((w) => w.length > 1);
+        const aHits = aWords.filter((w) => itArtist.includes(w)).length;
+        if (aWords.length && aHits === 0) score -= 22;
+        else if (aWords.length) score += Math.round((aHits / aWords.length) * 24);
+      }
+    }
+
+    if (/\blive\b|\bremix\b|\bacoustic\b/i.test(item.trackName) && !/\blive\b|\bremix\b|\bacoustic\b/i.test(term)) {
+      score -= 12;
+    }
+
+    return score;
+  };
+
+  const queryStorefront = async (ctry) => {
+    const url = `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&entity=song&country=${ctry}&limit=8`;
+    const res = await fetch(url, { signal });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return data.results || [];
+  };
+
+  let results = await queryStorefront(country).catch(() => []);
+  let best = null;
+  let bestScore = -1;
+
+  for (const item of results) {
+    const s = scoreItem(item);
+    if (s > bestScore) {
+      bestScore = s;
+      best = item;
+    }
+  }
+
+  // Fallback to US storefront if ID storefront had no strong match
+  if ((!best || bestScore < 40) && country !== 'US' && !signal?.aborted) {
+    const usResults = await queryStorefront('US').catch(() => []);
+    for (const item of usResults) {
+      const s = scoreItem(item);
+      if (s > bestScore) {
+        bestScore = s;
+        best = item;
+      }
+    }
+  }
+
+  if (!best || bestScore < 18) return null;
+  const mapped = mapItunesItem(best);
+  lookupCache.set(String(mapped.id), mapped);
+  return mapped;
 }
 
 export async function searchLiveSongs(query, { country = 'US', limit = 12, signal } = {}) {

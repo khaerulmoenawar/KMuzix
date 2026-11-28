@@ -1,7 +1,7 @@
 import { CATALOG, FEATURED_ARTISTS } from './catalog.js';
 import { createTranslator } from './i18n.js';
 import { audioEngine } from './audio.js';
-import { lookupTrackById, searchLiveSongs, buildCustomArtistPool } from './itunes.js';
+import { lookupTrackById, lookupTracksByIds, searchLiveSongs, buildCustomArtistPool } from './itunes.js';
 import {
   STAGES,
   DIFFICULTIES,
@@ -48,6 +48,22 @@ import {
 } from './multiplayer.js';
 import { AI_RIVALS, aiRival } from './aiRival.js';
 import { infinitePool } from './infinitePool.js';
+import {
+  KMODE_EMOJIS,
+  kmodeLibrary,
+  dedupeTracks,
+  makeTrackSignature,
+  computeKModeGrade,
+  encodeKModeShareLink,
+  decodeKModeHash,
+  exportPlaylistToJson,
+  parsePlaylistJson,
+  parseCsvTracks,
+  parseM3uTracks,
+  parsePlainTextLines,
+  resolveEntriesToTracks,
+  importFromSmartUrl,
+} from './kmode.js';
 import {
   detectPerformanceTier,
   SlidingPill,
@@ -173,6 +189,29 @@ const state = {
   aiOppElapsedMs: null,
   aiHistory: [],
 
+  // KMode Personal Playlist Arena State
+  kmodeStyle: 'endless', // 'endless' | 'fullrun' | 'survival'
+  kmodeActivePlaylist: null,
+  kmodeQueue: [],
+  kmodeIndex: 0,
+  kmodeRecentIds: [],
+  kmodeScore: 0,
+  kmodeStreak: 0,
+  kmodeLives: 3,
+  kmodeHistory: [],
+  kmodeDraft: {
+    id: null,
+    name: '',
+    emoji: '🎧',
+    sourceTag: 'KMode Studio',
+    tracks: [],
+    activeTab: 'search',
+    importAbort: null,
+    searchTimer: null,
+    searchAbort: null,
+    lastSearchQuery: '',
+  },
+
   nextPreloadedTrack: null,
 };
 
@@ -212,6 +251,7 @@ const dom = {
   dailyIntroView: $('dailyIntroView'),
   archiveView: $('archiveView'),
   survivalView: $('survivalView'),
+  kmodeView: $('kmodeView'),
   versusView: $('versusView'),
 
   // Single-Row Toolbar & Filter Modal
@@ -471,6 +511,65 @@ const dom = {
   stBestSurvival: $('stBestSurvival'),
   resetStatsBtn: $('resetStatsBtn'),
 
+  // KMode Hub, Active Bar & Mastery Summary
+  kmodeHubBox: $('kmodeHubBox'),
+  kmodeVaultCount: $('kmodeVaultCount'),
+  kmodeStyleSeg: $('kmodeStyleSeg'),
+  kmodeCreateBtn: $('kmodeCreateBtn'),
+  kmodeEmptyState: $('kmodeEmptyState'),
+  kmodeListSection: $('kmodeListSection'),
+  kmodePlaylistGrid: $('kmodePlaylistGrid'),
+  kmodeStartersGrid: $('kmodeStartersGrid'),
+  kmodeSummaryBox: $('kmodeSummaryBox'),
+  kmodeGradeBadge: $('kmodeGradeBadge'),
+  kmodeSummaryTitle: $('kmodeSummaryTitle'),
+  kmodeSummarySub: $('kmodeSummarySub'),
+  kmodeSumScore: $('kmodeSumScore'),
+  kmodeSumAccuracy: $('kmodeSumAccuracy'),
+  kmodeSumInstinct: $('kmodeSumInstinct'),
+  kmodeSummaryHistory: $('kmodeSummaryHistory'),
+  kmodePlayAgainBtn: $('kmodePlayAgainBtn'),
+  kmodeSummaryShareBtn: $('kmodeSummaryShareBtn'),
+  kmodeSummaryBackBtn: $('kmodeSummaryBackBtn'),
+
+  kmodeActiveBar: $('kmodeActiveBar'),
+  kmodeActiveEmoji: $('kmodeActiveEmoji'),
+  kmodeActiveName: $('kmodeActiveName'),
+  kmodeActiveMeta: $('kmodeActiveMeta'),
+  kmodeShareActiveBtn: $('kmodeShareActiveBtn'),
+  kmodeRerollBtn: $('kmodeRerollBtn'),
+  kmodeSwitchPlaylistBtn: $('kmodeSwitchPlaylistBtn'),
+
+  // KMode Playlist Studio Modal
+  kmodeEditorModal: $('kmodeEditorModal'),
+  kmodeDraftCount: $('kmodeDraftCount'),
+  kmodeEmojiPicker: $('kmodeEmojiPicker'),
+  kmodeNameInput: $('kmodeNameInput'),
+  kmodeStudioTabs: $('kmodeStudioTabs'),
+  kmodeTabSearch: $('kmodeTabSearch'),
+  kmodeTabLink: $('kmodeTabLink'),
+  kmodeTabText: $('kmodeTabText'),
+  kmodeSearchInput: $('kmodeSearchInput'),
+  kmodeAddArtistTopBtn: $('kmodeAddArtistTopBtn'),
+  kmodeSearchResults: $('kmodeSearchResults'),
+  kmodeLinkForm: $('kmodeLinkForm'),
+  kmodeLinkInput: $('kmodeLinkInput'),
+  kmodeLinkSubmitBtn: $('kmodeLinkSubmitBtn'),
+  kmodeLinkGuideCard: $('kmodeLinkGuideCard'),
+  kmodeDropzone: $('kmodeDropzone'),
+  kmodeFileInput: $('kmodeFileInput'),
+  kmodePasteArea: $('kmodePasteArea'),
+  kmodeImportTextBtn: $('kmodeImportTextBtn'),
+  kmodeImportProgress: $('kmodeImportProgress'),
+  kmodeProgressText: $('kmodeProgressText'),
+  kmodeProgressFill: $('kmodeProgressFill'),
+  kmodeCancelImportBtn: $('kmodeCancelImportBtn'),
+  kmodeDraftInlineCount: $('kmodeDraftInlineCount'),
+  kmodeClearTracksBtn: $('kmodeClearTracksBtn'),
+  kmodeDraftList: $('kmodeDraftList'),
+  kmodeSaveOnlyBtn: $('kmodeSaveOnlyBtn'),
+  kmodeSaveAndPlayBtn: $('kmodeSaveAndPlayBtn'),
+
   helpModal: $('helpModal'),
   toastStack: $('toastStack'),
 };
@@ -478,6 +577,8 @@ const dom = {
 // High-refresh-rate GPU & spring physics controllers
 let navGlider = null;
 let vsTabGlider = null;
+let kmodeStyleGlider = null;
+let kmodeTabGlider = null;
 let waveformRenderer = null;
 let sonicOrb = null;
 let activePerfTier = detectPerformanceTier();
@@ -524,7 +625,13 @@ function getDiffLabel(diff) {
 }
 
 function getActiveStageIndices() {
-  if (state.mode === 'daily' || state.mode === 'archive' || state.mode === 'online_vs' || state.mode === 'ai_vs') {
+  if (
+    state.mode === 'daily' ||
+    state.mode === 'archive' ||
+    state.mode === 'online_vs' ||
+    state.mode === 'ai_vs' ||
+    (state.mode === 'kmode' && state.kmodeStyle !== 'endless')
+  ) {
     return [0, 1, 2, 3, 4];
   }
   const active = [];
@@ -808,6 +915,8 @@ function applySettingsToDom() {
     waveformRenderer?.resize();
     navGlider?.measure();
     vsTabGlider?.measure();
+    kmodeStyleGlider?.measure();
+    kmodeTabGlider?.measure();
   });
 }
 
@@ -832,12 +941,16 @@ function applyTranslations() {
   updateSkipButtonLabel();
   if (state.mode === 'daily' && !dom.dailyIntroView.classList.contains('hidden')) renderDailyLobby();
   if (state.mode === 'archive' && !dom.archiveView.classList.contains('hidden')) renderArchiveGrid();
+  if (!dom.kmodeView.classList.contains('hidden')) renderKModeHub();
+  syncKModeRegionOptions();
   if (state.customArtist) {
     dom.customArtistBannerText.textContent = t('artistCustomActive', { name: state.customArtist.name });
   }
   requestAnimationFrame(() => {
     navGlider?.measure();
     vsTabGlider?.measure();
+    kmodeStyleGlider?.measure();
+    kmodeTabGlider?.measure();
   });
 }
 
@@ -852,6 +965,14 @@ function initMotionEngine() {
   navGlider = new SlidingPill(dom.modeNav, '.mode-tab.active');
   dom.vsSubTabs.classList.add('has-glider');
   vsTabGlider = new SlidingPill(dom.vsSubTabs, '.seg-btn.active');
+  if (dom.kmodeStyleSeg) {
+    dom.kmodeStyleSeg.classList.add('has-glider');
+    kmodeStyleGlider = new SlidingPill(dom.kmodeStyleSeg, '.seg-btn.active');
+  }
+  if (dom.kmodeStudioTabs) {
+    dom.kmodeStudioTabs.classList.add('has-glider');
+    kmodeTabGlider = new SlidingPill(dom.kmodeStudioTabs, '.seg-btn.active');
+  }
 
   waveformRenderer = new WaveformCanvasRenderer(dom.waveformCanvas, activePerfTier);
   sonicOrb = new SonicOrbRenderer(dom.radialCanvas, activePerfTier);
@@ -883,12 +1004,16 @@ function initMotionEngine() {
     waveformRenderer?.resize();
     navGlider?.measure(true);
     vsTabGlider?.measure(true);
+    kmodeStyleGlider?.measure(true);
+    kmodeTabGlider?.measure(true);
   });
 
   if (document.fonts?.ready) {
     document.fonts.ready.then(() => {
       navGlider?.measure(true);
       vsTabGlider?.measure(true);
+      kmodeStyleGlider?.measure(true);
+      kmodeTabGlider?.measure(true);
     });
   }
 
@@ -978,6 +1103,8 @@ function startVisualLoop() {
     // Step spring-gliding pills (zero layout reads in rAF!)
     navGlider?.tick(dtSec);
     vsTabGlider?.tick(dtSec);
+    kmodeStyleGlider?.tick(dtSec);
+    kmodeTabGlider?.tick(dtSec);
 
     // Frame-independent exponential audio energy smoothing
     const metrics = audioEngine.getLiveAudioMetrics();
@@ -1117,6 +1244,14 @@ function getFilteredPool(customOverrides = null) {
 }
 
 function pickRandomTrackList(count, filterObj = {}) {
+  if (typeof filterObj?.region === 'string' && filterObj.region.startsWith('kmode:')) {
+    const pid = filterObj.region.slice(6);
+    const pl = kmodeLibrary.getById(pid);
+    if (pl?.tracks?.length) {
+      const shuffled = [...pl.tracks].sort(() => Math.random() - 0.5);
+      return shuffled.slice(0, Math.min(count, shuffled.length));
+    }
+  }
   let pool = getFilteredPool(filterObj);
   if (pool.length < count) pool = infinitePool.getAllTracks();
   const shuffled = [...pool].sort(() => Math.random() - 0.5);
@@ -1257,6 +1392,19 @@ function pickSurvivalTrack() {
 }
 
 function pickPartyTrack() {
+  if (typeof state.partyRegion === 'string' && state.partyRegion.startsWith('kmode:')) {
+    const pl = kmodeLibrary.getById(state.partyRegion.slice(6));
+    if (pl?.tracks?.length) {
+      let pool = pl.tracks.filter((s) => !state.partyUsedIds.has(s.id));
+      if (!pool.length) {
+        state.partyUsedIds.clear();
+        pool = pl.tracks;
+      }
+      const choice = pool[Math.floor(Math.random() * pool.length)];
+      state.partyUsedIds.add(choice.id);
+      return choice;
+    }
+  }
   const all = infinitePool.getAllTracks();
   let pool = all.filter((s) => {
     if (state.partyRegion !== 'all' && s.region !== state.partyRegion) return false;
@@ -1356,6 +1504,16 @@ function queueNextPreload() {
   } else if (state.mode === 'ai_vs') {
     const nextT = state.aiTracks[state.aiRoundIdx + 1];
     if (nextT) audioEngine.preloadTrack(nextT);
+  } else if (state.mode === 'kmode' && state.kmodeActivePlaylist) {
+    if (state.kmodeStyle === 'fullrun') {
+      const nextT = state.kmodeQueue[state.kmodeIndex + 1];
+      if (nextT) audioEngine.preloadTrack(nextT);
+    } else {
+      const candidate = state.kmodeActivePlaylist.tracks.find(
+        (s) => s.id !== state.track?.id && !state.kmodeRecentIds.includes(s.id)
+      );
+      if (candidate) audioEngine.preloadTrack(candidate);
+    }
   } else if (state.mode === 'unlimited' && !state.challenge) {
     const pool = getFilteredPool();
     if (pool.length > 1) {
@@ -1441,6 +1599,8 @@ async function playCurrentClue() {
     showToast(t('audioError'), 'warn');
     if (state.mode === 'unlimited' && !state.challenge) {
       setTimeout(() => startUnlimitedRound(false), 600);
+    } else if (state.mode === 'kmode') {
+      setTimeout(() => advanceKModeTrack(), 600);
     }
   }
 }
@@ -1738,13 +1898,20 @@ function renderRevealShell({ won, stageIndex, roundScore, track, vsStandingsHtml
 }
 
 function finishRound(won) {
-  const streakBase = state.mode === 'survival' ? state.survivalStreak : state.unlimitedStreak;
+  const streakBase =
+    state.mode === 'survival'
+      ? state.survivalStreak
+      : state.mode === 'kmode'
+      ? state.kmodeStreak
+      : state.unlimitedStreak;
+  const scoreMode =
+    state.mode === 'kmode' && state.kmodeStyle === 'survival' ? 'survival' : state.mode;
   const scoreInfo = won
     ? calculateRoundScore({
         stageIndex: state.stageIndex,
         difficulty: state.track.difficulty || 'medium',
         streak: streakBase,
-        mode: state.mode,
+        mode: scoreMode,
       })
     : { total: 0 };
 
@@ -1763,6 +1930,24 @@ function finishRound(won) {
       state.unlimitedScore += scoreInfo.total;
     } else {
       state.unlimitedStreak = 0;
+    }
+  } else if (state.mode === 'kmode') {
+    state.kmodeHistory.push({
+      title: state.track.title,
+      artist: state.track.artist,
+      artwork: state.track.artwork,
+      won,
+      stageIndex: won ? state.stageIndex : null,
+      score: scoreInfo.total,
+    });
+    if (won) {
+      state.kmodeStreak += 1;
+      state.kmodeScore += scoreInfo.total;
+    } else {
+      state.kmodeStreak = 0;
+      if (state.kmodeStyle === 'survival') {
+        state.kmodeLives = Math.max(0, state.kmodeLives - 1);
+      }
     }
   } else if (state.mode === 'daily' || state.mode === 'archive') {
     state.dailyResults.push({
@@ -1826,6 +2011,13 @@ function finishRound(won) {
     nextText = isLast ? t('dailyViewBreakdown') : `${t('nextSong')} (${state.dailyRoundIdx + 2}/5)`;
   } else if (state.mode === 'survival') {
     nextText = state.survivalLives <= 0 ? t('survivalGameOver') : t('nextSong');
+  } else if (state.mode === 'kmode') {
+    if (state.kmodeStyle === 'fullrun') {
+      const isLast = state.kmodeIndex >= state.kmodeQueue.length - 1;
+      nextText = isLast ? t('kmodeFinishRun') : `${t('nextSong')} (${state.kmodeIndex + 2}/${state.kmodeQueue.length})`;
+    } else if (state.kmodeStyle === 'survival' && state.kmodeLives <= 0) {
+      nextText = t('kmodeFinishRun');
+    }
   } else if (state.mode === 'party') {
     nextText = state.partyTurnIndex >= state.partyTotalTurns - 1 ? t('partyFinish') : t('partyNextTurn');
   }
@@ -1859,6 +2051,8 @@ function handleNextAction() {
 
   if (state.mode === 'unlimited') {
     startUnlimitedRound(false);
+  } else if (state.mode === 'kmode') {
+    advanceKModeTrack();
   } else if (state.mode === 'daily' || state.mode === 'archive') {
     if (state.dailyRoundIdx < state.dailyTracks.length - 1) {
       state.dailyRoundIdx += 1;
@@ -2364,7 +2558,9 @@ async function startAiDuel() {
   const region = dom.aiRegionSelect.value || 'all';
   dom.startAiDuelBtn.disabled = true;
   try {
-    await infinitePool.ensureForFilters({ region }, rounds * 2);
+    if (!String(region).startsWith('kmode:')) {
+      await infinitePool.ensureForFilters({ region }, rounds * 2);
+    }
   } finally {
     dom.startAiDuelBtn.disabled = false;
   }
@@ -2745,10 +2941,15 @@ function showView(viewName) {
     daily: dom.dailyIntroView,
     archive: dom.archiveView,
     survival: dom.survivalView,
+    kmode: dom.kmodeView,
     versus: dom.versusView,
   };
   const changed = activeViewName !== viewName;
   activeViewName = viewName;
+
+  if (dom.kmodeActiveBar) {
+    dom.kmodeActiveBar.classList.toggle('hidden', !(viewName === 'play' && state.mode === 'kmode'));
+  }
 
   Object.entries(views).forEach(([key, el]) => {
     const show = key === viewName;
@@ -2765,6 +2966,7 @@ function showView(viewName) {
     navGlider?.measure();
     if (viewName === 'play') waveformRenderer?.resize();
     if (viewName === 'versus') vsTabGlider?.measure();
+    if (viewName === 'kmode') kmodeStyleGlider?.measure();
   });
 }
 
@@ -2780,9 +2982,16 @@ function switchMode(newMode) {
   }
 
   state.mode = newMode;
-  dom.modeTabs.forEach((tab) => tab.classList.toggle('active', tab.dataset.mode === newMode));
+  dom.modeTabs.forEach((tab) => {
+    const isActive = tab.dataset.mode === newMode;
+    tab.classList.toggle('active', isActive);
+    if (isActive && typeof tab.scrollIntoView === 'function') {
+      tab.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+    }
+  });
   navGlider?.measure();
   dom.filterSection.classList.toggle('hidden', newMode !== 'unlimited');
+  dom.kmodeActiveBar?.classList.add('hidden');
   dom.emptyPoolCard.classList.add('hidden');
   dom.gameConsole.classList.remove('hidden');
   dom.vsDuelBar.classList.add('hidden');
@@ -2809,6 +3018,10 @@ function switchMode(newMode) {
     clearChallengeMode(false);
     renderSurvivalScreen(false);
     showView('survival');
+  } else if (newMode === 'kmode') {
+    clearChallengeMode(false);
+    renderKModeHub(false);
+    showView('kmode');
   } else if (newMode === 'versus') {
     clearChallengeMode(false);
     renderVersusHub();
@@ -2834,6 +3047,28 @@ function updateHud() {
     dom.hudPrimaryLabel.textContent = t('streakLabel');
     dom.hudPrimaryVal.textContent = `${state.unlimitedStreak}`;
     animateScoreValue(state.unlimitedScore);
+  } else if (state.mode === 'kmode') {
+    dom.hudModePill.textContent = '✦ KMODE';
+    if (state.kmodeStyle === 'survival') {
+      dom.hudLives.classList.remove('hidden');
+      dom.hudLives.innerHTML = '';
+      for (let i = 0; i < 3; i++) {
+        const heart = document.createElement('span');
+        heart.className = `life-heart ${i >= state.kmodeLives ? 'lost' : ''}`;
+        heart.textContent = '❤️';
+        dom.hudLives.appendChild(heart);
+      }
+      dom.hudPrimaryLabel.textContent = t('comboLabel');
+      dom.hudPrimaryVal.textContent = `${state.kmodeStreak}×`;
+    } else if (state.kmodeStyle === 'fullrun') {
+      dom.hudPrimaryLabel.textContent = t('roundLabel');
+      dom.hudPrimaryVal.textContent = `${Math.min(state.kmodeIndex + 1, state.kmodeQueue.length)}/${state.kmodeQueue.length}`;
+    } else {
+      dom.hudPrimaryLabel.textContent = t('streakLabel');
+      dom.hudPrimaryVal.textContent = `${state.kmodeStreak}`;
+    }
+    animateScoreValue(state.kmodeScore);
+    updateKModeActiveBar();
   } else if (state.mode === 'daily' || state.mode === 'archive') {
     dom.hudModePill.textContent = state.mode === 'daily' ? `DAILY ${state.dailyRoundIdx + 1}/5` : state.dailyDateKey;
     dom.hudDailyDots.classList.remove('hidden');
@@ -2889,6 +3124,723 @@ function updateHud() {
     dom.hudPrimaryLabel.textContent = t('roundLabel');
     dom.hudPrimaryVal.textContent = `${state.aiRoundIdx + 1}/${state.aiTracks.length}`;
     animateScoreValue(state.aiMeScore);
+  }
+}
+
+// ============================================================================
+// KMODE — PERSONAL PLAYLIST ARENA & MULTI-PLATFORM STUDIO CONTROLLER
+// ============================================================================
+
+function syncKModeRegionOptions() {
+  const selects = [dom.vsRegionSelect, dom.aiRegionSelect, dom.partyRegionSelect].filter(Boolean);
+  const playlists = kmodeLibrary.getAll().filter((p) => p.tracks.length >= 2);
+
+  selects.forEach((sel) => {
+    const prevVal = sel.value;
+    const existingGroup = sel.querySelector('optgroup[data-kmode-group="1"]');
+    if (existingGroup) existingGroup.remove();
+
+    if (playlists.length) {
+      const grp = document.createElement('optgroup');
+      grp.dataset.kmodeGroup = '1';
+      grp.label = t('kmodeOnlineOptgroup');
+      playlists.forEach((pl) => {
+        const opt = document.createElement('option');
+        opt.value = `kmode:${pl.id}`;
+        opt.textContent = `${pl.emoji || '🎧'} ${pl.name} (${pl.tracks.length})`;
+        grp.appendChild(opt);
+      });
+      sel.appendChild(grp);
+    }
+
+    if ([...sel.options].some((o) => o.value === prevVal)) {
+      sel.value = prevVal;
+    } else {
+      sel.value = 'all';
+    }
+  });
+}
+
+function renderCollageHtml(playlist) {
+  const uniqueCovers = [...new Set((playlist.tracks || []).map((tr) => tr.artwork).filter(Boolean))].slice(0, 4);
+  if (uniqueCovers.length >= 4) {
+    return `<div class="kmode-collage">${uniqueCovers
+      .map((src) => `<img src="${escapeHtml(src)}" alt="" loading="lazy">`)
+      .join('')}</div>`;
+  }
+  if (uniqueCovers.length >= 1) {
+    return `<div class="kmode-collage single"><img src="${escapeHtml(uniqueCovers[0])}" alt="" loading="lazy"></div>`;
+  }
+  return `<div class="kmode-collage single">${escapeHtml(playlist.emoji || '🎧')}</div>`;
+}
+
+function renderKModeHub(showSummary = false) {
+  if (!dom.kmodeHubBox || !dom.kmodeSummaryBox) return;
+  dom.kmodeHubBox.classList.toggle('hidden', showSummary);
+  dom.kmodeSummaryBox.classList.toggle('hidden', !showSummary);
+
+  syncSegGroup(dom.kmodeStyleSeg, 'kstyle', state.kmodeStyle);
+  syncKModeRegionOptions();
+
+  const playlists = kmodeLibrary.getAll();
+  dom.kmodeVaultCount.textContent = `${playlists.length} ${playlists.length === 1 ? 'Playlist' : 'Playlists'}`;
+
+  dom.kmodeEmptyState.classList.toggle('hidden', playlists.length > 0);
+  dom.kmodeListSection.classList.toggle('hidden', playlists.length === 0);
+
+  dom.kmodePlaylistGrid.innerHTML = '';
+  playlists.forEach((pl) => {
+    const card = document.createElement('article');
+    card.className = 'kmode-card';
+    const bestHtml = pl.bestGrade
+      ? `<div class="kmode-best-line mono">${escapeHtml(
+          t('kmodeBestBadge', { grade: pl.bestGrade, score: (pl.bestScore || 0).toLocaleString() })
+        )}</div>`
+      : '';
+    card.innerHTML = `
+      <div class="kmode-card-top">
+        ${renderCollageHtml(pl)}
+        <div class="kmode-card-meta">
+          <h3 class="kmode-card-title">${escapeHtml(pl.emoji || '🎧')} ${escapeHtml(pl.name)}</h3>
+          <div class="kmode-card-sub">
+            <span class="mono">${escapeHtml(t('kmodeTrackCount', { count: pl.tracks.length }))}</span>
+            <span class="kmode-source-pill">${escapeHtml(pl.sourceTag || 'KMode')}</span>
+          </div>
+          ${bestHtml}
+        </div>
+      </div>
+      <div class="kmode-card-actions">
+        <button type="button" class="btn btn-primary btn-sm" data-kact="play">▶ ${escapeHtml(t('kmodePlayBtn'))}</button>
+        <button type="button" class="kmode-card-icon-btn" data-kact="edit" title="${escapeHtml(t('kmodeEditBtn'))}">✎</button>
+        <button type="button" class="kmode-card-icon-btn" data-kact="share" title="${escapeHtml(t('kmodeShareBtn'))}">🔗</button>
+        <button type="button" class="kmode-card-icon-btn" data-kact="export" title="${escapeHtml(t('kmodeExportBtn'))}">⬇</button>
+        <button type="button" class="kmode-card-icon-btn danger" data-kact="delete" title="${escapeHtml(t('kmodeDeleteBtn'))}">✕</button>
+      </div>
+    `;
+
+    card.querySelector('[data-kact="play"]').addEventListener('click', () => startKModeSession(pl));
+    card.querySelector('[data-kact="edit"]').addEventListener('click', () => openKModeStudio(pl));
+    card.querySelector('[data-kact="share"]').addEventListener('click', () => shareKModePlaylist(pl));
+    card.querySelector('[data-kact="export"]').addEventListener('click', () => downloadKModeJson(pl));
+    card.querySelector('[data-kact="delete"]').addEventListener('click', async () => {
+      if (window.confirm(t('kmodeDeleteConfirm', { name: pl.name }))) {
+        await kmodeLibrary.deletePlaylist(pl.id);
+        renderKModeHub(false);
+        showToast('✓', 'success');
+      }
+    });
+
+    dom.kmodePlaylistGrid.appendChild(card);
+  });
+
+  requestAnimationFrame(() => kmodeStyleGlider?.measure());
+}
+
+async function createKModeStarter(kind) {
+  audioEngine.playSfx('tick');
+  const pool = infinitePool.getAllTracks();
+  let tracks = [];
+  let name = '';
+  let emoji = '🎧';
+
+  if (kind === 'indo') {
+    name = t('kmodeStarterIndo');
+    emoji = '🌙';
+    tracks = pool.filter((s) => s.region === 'indonesia');
+  } else if (kind === 'global') {
+    name = t('kmodeStarterGlobal');
+    emoji = '🔥';
+    tracks = pool.filter((s) => s.region === 'global' && (s.difficulty === 'easy' || s.difficulty === 'medium'));
+  } else {
+    name = t('kmodeStarterKpopJpop');
+    emoji = '⚡';
+    tracks = pool.filter((s) => s.region === 'kpop' || s.region === 'jpop');
+  }
+
+  const picked = [...tracks].sort(() => Math.random() - 0.5).slice(0, 20);
+  if (picked.length < 2) return;
+
+  const saved = await kmodeLibrary.savePlaylist({
+    name,
+    emoji,
+    sourceTag: 'Starter Pack',
+    tracks: picked,
+  });
+  showToast(t('kmodeSavedToast', { name: saved.name, count: saved.tracks.length }), 'success');
+  renderKModeHub(false);
+}
+
+function updateKModeActiveBar() {
+  const pl = state.kmodeActivePlaylist;
+  if (!pl || !dom.kmodeActiveBar) return;
+  dom.kmodeActiveEmoji.textContent = pl.emoji || '🎧';
+  dom.kmodeActiveName.textContent = pl.name;
+  if (state.kmodeStyle === 'fullrun') {
+    dom.kmodeActiveMeta.textContent = `${Math.min(state.kmodeIndex + 1, state.kmodeQueue.length)} / ${state.kmodeQueue.length}`;
+  } else if (state.kmodeStyle === 'survival') {
+    dom.kmodeActiveMeta.textContent = `❤️ ${state.kmodeLives} · ${pl.tracks.length} ${settings.lang === 'id' ? 'lagu' : 'songs'}`;
+  } else {
+    dom.kmodeActiveMeta.textContent = `∞ · ${pl.tracks.length} ${settings.lang === 'id' ? 'lagu' : 'songs'}`;
+  }
+  dom.kmodeRerollBtn.classList.toggle('hidden', state.kmodeStyle !== 'endless');
+}
+
+function pickNextKModeShuffleTrack() {
+  const tracks = state.kmodeActivePlaylist?.tracks || [];
+  if (!tracks.length) return null;
+  let candidates = tracks.filter((s) => !state.kmodeRecentIds.includes(s.id));
+  if (!candidates.length) {
+    state.kmodeRecentIds = state.track ? [state.track.id] : [];
+    candidates = tracks.filter((s) => s.id !== state.track?.id);
+    if (!candidates.length) candidates = tracks;
+  }
+  const choice = candidates[Math.floor(Math.random() * candidates.length)];
+  state.kmodeRecentIds.push(choice.id);
+  if (state.kmodeRecentIds.length > Math.max(1, tracks.length - 1)) state.kmodeRecentIds.shift();
+  return choice;
+}
+
+function startKModeSession(playlist) {
+  if (!playlist || (playlist.tracks || []).length < 2) {
+    showToast(t('kmodeNeedSongs'), 'warn');
+    if (playlist) openKModeStudio(playlist);
+    return;
+  }
+  audioEngine.stop();
+  audioEngine.playSfx('tick');
+
+  state.mode = 'kmode';
+  state.kmodeActivePlaylist = playlist;
+  state.kmodeQueue = [...playlist.tracks].sort(() => Math.random() - 0.5);
+  state.kmodeIndex = 0;
+  state.kmodeRecentIds = [];
+  state.kmodeScore = 0;
+  state.kmodeStreak = 0;
+  state.kmodeLives = 3;
+  state.kmodeHistory = [];
+
+  dom.modeTabs.forEach((tab) => tab.classList.toggle('active', tab.dataset.mode === 'kmode'));
+  dom.filterSection.classList.add('hidden');
+  dom.emptyPoolCard.classList.add('hidden');
+  dom.gameConsole.classList.remove('hidden');
+  dom.vsDuelBar.classList.add('hidden');
+  dom.vsRosterWrap.classList.add('hidden');
+  dom.vsOverlay.classList.add('hidden');
+  dom.vsReactionBar.classList.add('hidden');
+  dom.hudLeaveVsBtn.classList.add('hidden');
+
+  showView('play');
+  updateKModeActiveBar();
+
+  const firstTrack = state.kmodeStyle === 'fullrun' ? state.kmodeQueue[0] : pickNextKModeShuffleTrack();
+  beginRound(firstTrack, { autoPlay: false });
+}
+
+function advanceKModeTrack() {
+  if (!state.kmodeActivePlaylist) {
+    switchMode('kmode');
+    return;
+  }
+
+  if (state.kmodeStyle === 'fullrun') {
+    if (state.kmodeIndex < state.kmodeQueue.length - 1) {
+      state.kmodeIndex += 1;
+      updateKModeActiveBar();
+      beginRound(state.kmodeQueue[state.kmodeIndex], { autoPlay: false });
+    } else {
+      finishKModeRun();
+    }
+  } else if (state.kmodeStyle === 'survival') {
+    if (state.kmodeLives <= 0) {
+      finishKModeRun();
+    } else {
+      updateKModeActiveBar();
+      beginRound(pickNextKModeShuffleTrack(), { autoPlay: false });
+    }
+  } else {
+    updateKModeActiveBar();
+    beginRound(pickNextKModeShuffleTrack(), { autoPlay: false });
+  }
+}
+
+async function finishKModeRun() {
+  audioEngine.stop();
+  const pl = state.kmodeActivePlaylist;
+  const total = state.kmodeHistory.length;
+  const wonCount = state.kmodeHistory.filter((h) => h.won).length;
+  const instantCount = state.kmodeHistory.filter((h) => h.won && h.stageIndex === 0).length;
+  const accuracyPct = total ? Math.round((wonCount / total) * 100) : 0;
+  const instantRate = total ? Math.round((instantCount / total) * 100) : 0;
+  const grade = computeKModeGrade(accuracyPct, instantRate);
+
+  if (pl) {
+    await kmodeLibrary.recordRunStats(pl.id, {
+      score: state.kmodeScore,
+      accuracyPct,
+      grade,
+    });
+  }
+
+  dom.kmodeGradeBadge.textContent = grade;
+  dom.kmodeGradeBadge.classList.toggle('grade-gold', grade === 'S+' || grade === 'S');
+  dom.kmodeSummaryTitle.textContent = `${pl?.emoji || '🎧'} ${pl?.name || 'KMode'}`;
+  dom.kmodeSummarySub.textContent = `${wonCount} / ${total} ${settings.lang === 'id' ? 'lagu berhasil ditebak' : 'tracks nailed'} · ${
+    state.kmodeStyle === 'survival' ? t('kmodeStyleSurvival') : t('kmodeStyleFullrun')
+  }`;
+  dom.kmodeSumScore.textContent = state.kmodeScore.toLocaleString();
+  dom.kmodeSumAccuracy.textContent = `${accuracyPct}%`;
+  dom.kmodeSumInstinct.textContent = `${instantCount}`;
+
+  dom.kmodeSummaryHistory.innerHTML = '';
+  state.kmodeHistory.forEach((h, i) => {
+    const div = document.createElement('div');
+    div.className = 'breakdown-item';
+    const cls = h.won ? (h.stageIndex === 0 ? 'instant' : 'won') : 'lost';
+    div.innerHTML = `
+      <div class="breakdown-left">
+        <img class="breakdown-thumb" src="${escapeHtml(h.artwork)}" alt="">
+        <div class="breakdown-song">
+          <strong>#${i + 1} · ${escapeHtml(h.title)}</strong>
+          <span>${escapeHtml(h.artist)}</span>
+        </div>
+      </div>
+      <span class="breakdown-score ${cls}">${h.won ? `${getStageLabel(h.stageIndex)} (+${h.score})` : '✕'}</span>
+    `;
+    dom.kmodeSummaryHistory.appendChild(div);
+  });
+
+  renderKModeHub(true);
+  showView('kmode');
+  if (accuracyPct >= 70) launchConfetti(grade === 'S+' || grade === 'S');
+}
+
+async function shareKModePlaylist(playlist) {
+  const link = encodeKModeShareLink(playlist);
+  if (!link) {
+    showToast(t('kmodeNeedSongs'), 'warn');
+    return;
+  }
+  await copyText(link);
+  showToast(t('kmodeSharedCopied'), 'success');
+}
+
+function downloadKModeJson(playlist) {
+  const json = exportPlaylistToJson(playlist);
+  const blob = new Blob([json], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${(playlist.name || 'kmode-playlist').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.kmode.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// ============================================================================
+// KMODE PLAYLIST STUDIO MODAL (SEARCH + LINK IMPORT + TEXT/FILE IMPORT)
+// ============================================================================
+
+function openKModeStudio(playlistToEdit = null) {
+  const d = state.kmodeDraft;
+  if (d.importAbort) {
+    d.importAbort.abort();
+    d.importAbort = null;
+  }
+  d.id = playlistToEdit?.id || null;
+  d.name = playlistToEdit?.name || '';
+  d.emoji = playlistToEdit?.emoji || '🎧';
+  d.emojiTouched = Boolean(playlistToEdit?.emoji);
+  d.sourceTag = playlistToEdit?.sourceTag || 'KMode Studio';
+  d.tracks = playlistToEdit ? dedupeTracks(playlistToEdit.tracks) : [];
+  d.activeTab = 'search';
+  d.lastSearchQuery = '';
+
+  dom.kmodeNameInput.value = d.name;
+  dom.kmodeSearchInput.value = '';
+  dom.kmodeLinkInput.value = '';
+  dom.kmodePasteArea.value = '';
+  dom.kmodeAddArtistTopBtn.classList.add('hidden');
+  dom.kmodeLinkGuideCard.classList.add('hidden');
+  dom.kmodeImportProgress.classList.add('hidden');
+  dom.kmodeSearchResults.innerHTML = `<div class="kmode-search-empty">${escapeHtml(t('kmodeSearchHint'))}</div>`;
+
+  renderKModeEmojiPicker();
+  setKModeStudioTab('search');
+  renderKModeDraftList();
+  openModal('kmodeEditorModal');
+  requestAnimationFrame(() => {
+    kmodeTabGlider?.measure(true);
+    dom.kmodeNameInput.focus();
+  });
+}
+
+function renderKModeEmojiPicker() {
+  dom.kmodeEmojiPicker.innerHTML = '';
+  KMODE_EMOJIS.forEach((em) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `kmode-emoji-opt ${state.kmodeDraft.emoji === em ? 'active' : ''}`;
+    btn.textContent = em;
+    btn.addEventListener('click', () => {
+      state.kmodeDraft.emoji = em;
+      state.kmodeDraft.emojiTouched = true;
+      audioEngine.playSfx('tick');
+      renderKModeEmojiPicker();
+    });
+    dom.kmodeEmojiPicker.appendChild(btn);
+  });
+}
+
+function setKModeStudioTab(tabKey) {
+  state.kmodeDraft.activeTab = tabKey;
+  syncSegGroup(dom.kmodeStudioTabs, 'ktab', tabKey);
+  dom.kmodeTabSearch.classList.toggle('hidden', tabKey !== 'search');
+  dom.kmodeTabLink.classList.toggle('hidden', tabKey !== 'link');
+  dom.kmodeTabText.classList.toggle('hidden', tabKey !== 'text');
+  requestAnimationFrame(() => kmodeTabGlider?.measure());
+}
+
+function isTrackInDraft(track) {
+  const sig = makeTrackSignature(track);
+  return state.kmodeDraft.tracks.some((t) => String(t.id) === String(track.id) || makeTrackSignature(t) === sig);
+}
+
+function toggleTrackInDraft(track) {
+  const sig = makeTrackSignature(track);
+  const existsIdx = state.kmodeDraft.tracks.findIndex(
+    (t) => String(t.id) === String(track.id) || makeTrackSignature(t) === sig
+  );
+  if (existsIdx >= 0) {
+    state.kmodeDraft.tracks.splice(existsIdx, 1);
+  } else {
+    state.kmodeDraft.tracks.unshift(track);
+    state.kmodeDraft.tracks = dedupeTracks(state.kmodeDraft.tracks);
+  }
+  audioEngine.playSfx('tick');
+  renderKModeDraftList();
+}
+
+function appendTracksToDraft(newTracks = [], sourceTag = null) {
+  const before = state.kmodeDraft.tracks.length;
+  state.kmodeDraft.tracks = dedupeTracks([...state.kmodeDraft.tracks, ...newTracks]);
+  const added = state.kmodeDraft.tracks.length - before;
+  if (sourceTag && added > 0) state.kmodeDraft.sourceTag = sourceTag;
+  renderKModeDraftList();
+  return added;
+}
+
+function renderKModeDraftList() {
+  const list = state.kmodeDraft.tracks;
+  const countTxt = t('kmodeTrackCount', { count: list.length });
+  dom.kmodeDraftCount.textContent = countTxt;
+  dom.kmodeDraftInlineCount.textContent = String(list.length);
+  dom.kmodeClearTracksBtn.classList.toggle('hidden', list.length === 0);
+
+  dom.kmodeDraftList.innerHTML = '';
+  if (!list.length) {
+    dom.kmodeDraftList.innerHTML = `<div class="kmode-search-empty">${escapeHtml(t('kmodeNeedSongs'))}</div>`;
+    return;
+  }
+
+  list.forEach((tr, idx) => {
+    const row = document.createElement('div');
+    row.className = 'kmode-track-row';
+    row.innerHTML = `
+      <div class="kmode-track-left">
+        <img class="kmode-track-thumb" src="${escapeHtml(tr.artwork)}" alt="" loading="lazy">
+        <div class="kmode-track-info">
+          <strong>${escapeHtml(tr.title)}</strong>
+          <span>${escapeHtml(tr.artist)}${tr.year ? ` · ${tr.year}` : ''}</span>
+        </div>
+      </div>
+      <button type="button" class="icon-btn" data-rm="${idx}" aria-label="Remove">&times;</button>
+    `;
+    row.querySelector('[data-rm]').addEventListener('click', () => {
+      state.kmodeDraft.tracks.splice(idx, 1);
+      audioEngine.playSfx('tick');
+      renderKModeDraftList();
+    });
+    dom.kmodeDraftList.appendChild(row);
+  });
+}
+
+function renderKModeSearchResults(results = []) {
+  dom.kmodeSearchResults.innerHTML = '';
+  if (!results.length) {
+    dom.kmodeSearchResults.innerHTML = `<div class="kmode-search-empty">${escapeHtml(t('noMatches'))}</div>`;
+    return;
+  }
+
+  results.forEach((tr) => {
+    const added = isTrackInDraft(tr);
+    const row = document.createElement('div');
+    row.className = 'kmode-track-row';
+    row.innerHTML = `
+      <div class="kmode-track-left">
+        <img class="kmode-track-thumb" src="${escapeHtml(tr.artwork)}" alt="" loading="lazy">
+        <div class="kmode-track-info">
+          <strong>${escapeHtml(tr.title)}</strong>
+          <span>${escapeHtml(tr.artist)}${tr.year ? ` · ${tr.year}` : ''}</span>
+        </div>
+      </div>
+      <button type="button" class="btn ${added ? 'btn-secondary' : 'btn-primary'} btn-sm">${escapeHtml(
+        added ? t('kmodeAdded') : t('kmodeAdd')
+      )}</button>
+    `;
+    const btn = row.querySelector('button');
+    btn.addEventListener('click', () => {
+      toggleTrackInDraft(tr);
+      const nowAdded = isTrackInDraft(tr);
+      btn.className = `btn ${nowAdded ? 'btn-secondary' : 'btn-primary'} btn-sm`;
+      btn.textContent = nowAdded ? t('kmodeAdded') : t('kmodeAdd');
+    });
+    dom.kmodeSearchResults.appendChild(row);
+  });
+}
+
+function handleKModeStudioSearchInput() {
+  const q = dom.kmodeSearchInput.value.trim();
+  state.kmodeDraft.lastSearchQuery = q;
+
+  if (q.length < 2) {
+    dom.kmodeAddArtistTopBtn.classList.add('hidden');
+    dom.kmodeSearchResults.innerHTML = `<div class="kmode-search-empty">${escapeHtml(t('kmodeSearchHint'))}</div>`;
+    return;
+  }
+
+  dom.kmodeAddArtistTopBtn.textContent = t('kmodeAddArtistTop', { query: q.slice(0, 18) });
+  dom.kmodeAddArtistTopBtn.classList.remove('hidden');
+
+  // Instant 0ms local matches first
+  const local = searchLocalCatalog(q);
+  if (local.length) renderKModeSearchResults(local);
+  else dom.kmodeSearchResults.innerHTML = `<div class="kmode-search-empty">${escapeHtml(t('searchingLive'))}</div>`;
+
+  clearTimeout(state.kmodeDraft.searchTimer);
+  if (state.kmodeDraft.searchAbort) state.kmodeDraft.searchAbort.abort();
+
+  state.kmodeDraft.searchTimer = setTimeout(async () => {
+    const controller = new AbortController();
+    state.kmodeDraft.searchAbort = controller;
+    const live = await searchLiveSongs(q, {
+      country: settings.lang === 'id' ? 'ID' : 'US',
+      limit: 18,
+      signal: controller.signal,
+    });
+    if (dom.kmodeSearchInput.value.trim() !== q) return;
+    const merged = dedupeTracks([...live, ...local]).slice(0, 20);
+    renderKModeSearchResults(merged);
+  }, 220);
+}
+
+function setKModeProgressUI(visible, { done = 0, total = 0, matched = 0 } = {}) {
+  dom.kmodeImportProgress.classList.toggle('hidden', !visible);
+  if (!visible) return;
+  const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 12;
+  dom.kmodeProgressFill.style.width = `${pct}%`;
+  dom.kmodeProgressText.textContent = t('kmodeMatchingProgress', { done, total, matched });
+}
+
+function renderKModePlatformGuide(info) {
+  dom.kmodeLinkGuideCard.classList.remove('hidden');
+  if (info.platform === 'spotify_playlist') {
+    if (info.playlistName && !dom.kmodeNameInput.value.trim()) {
+      dom.kmodeNameInput.value = info.playlistName;
+      state.kmodeDraft.name = info.playlistName;
+    }
+    dom.kmodeLinkGuideCard.innerHTML = `
+      <div class="kmode-guide-head">
+        ${info.thumbnail ? `<img class="kmode-guide-thumb" src="${escapeHtml(info.thumbnail)}" alt="">` : ''}
+        <div>
+          <strong>${escapeHtml(t('kmodeSpotifyGuideTitle', { name: info.playlistName || 'Spotify' }))}</strong>
+          <div class="kmode-micro-hint">${escapeHtml(t('kmodeSpotifyGuideDesc'))}</div>
+        </div>
+      </div>
+      <ul>
+        <li>${escapeHtml(t('kmodeSpotifyStep1'))}</li>
+        <li>${escapeHtml(t('kmodeSpotifyStep2'))}</li>
+      </ul>
+      <div>
+        <button type="button" class="btn btn-primary btn-sm" id="kmodeGuideJumpBtn">${escapeHtml(t('kmodeGoTextTab'))}</button>
+      </div>
+    `;
+  } else if (info.platform === 'youtube_playlist') {
+    dom.kmodeLinkGuideCard.innerHTML = `
+      <strong>${escapeHtml(t('kmodeYtGuideTitle'))}</strong>
+      <div class="kmode-micro-hint">${escapeHtml(t('kmodeYtGuideDesc'))}</div>
+      <div>
+        <button type="button" class="btn btn-primary btn-sm" id="kmodeGuideJumpBtn">${escapeHtml(t('kmodeGoTextTab'))}</button>
+      </div>
+    `;
+  } else {
+    dom.kmodeLinkGuideCard.innerHTML = `
+      <strong>${escapeHtml(t('kmodeAppleGuideTitle'))}</strong>
+      <div class="kmode-micro-hint">${escapeHtml(t('kmodeAppleGuideDesc'))}</div>
+      <div>
+        <button type="button" class="btn btn-primary btn-sm" id="kmodeGuideJumpBtn">${escapeHtml(t('kmodeGoTextTab'))}</button>
+      </div>
+    `;
+  }
+
+  dom.kmodeLinkGuideCard.querySelector('#kmodeGuideJumpBtn')?.addEventListener('click', () => {
+    setKModeStudioTab('text');
+    dom.kmodePasteArea.focus();
+  });
+}
+
+async function runKModeLinkImport() {
+  const url = dom.kmodeLinkInput.value.trim();
+  if (!url) return;
+
+  dom.kmodeLinkGuideCard.classList.add('hidden');
+  if (state.kmodeDraft.importAbort) state.kmodeDraft.importAbort.abort();
+  const controller = new AbortController();
+  state.kmodeDraft.importAbort = controller;
+
+  dom.kmodeLinkSubmitBtn.disabled = true;
+  setKModeProgressUI(true, { done: 0, total: 1, matched: 0 });
+
+  try {
+    const res = await importFromSmartUrl(url, {
+      country: settings.lang === 'id' ? 'ID' : 'US',
+      signal: controller.signal,
+      onProgress: (p) => setKModeProgressUI(true, p),
+    });
+
+    if (res.type === 'guide') {
+      renderKModePlatformGuide(res);
+      return;
+    }
+
+    if (res.type === 'tracks' && res.tracks.length) {
+      if (res.suggestedName && !dom.kmodeNameInput.value.trim()) {
+        dom.kmodeNameInput.value = res.suggestedName;
+        state.kmodeDraft.name = res.suggestedName;
+      }
+      if (res.suggestedEmoji && !state.kmodeDraft.emojiTouched) {
+        state.kmodeDraft.emoji = res.suggestedEmoji;
+        renderKModeEmojiPicker();
+      }
+      const added = appendTracksToDraft(res.tracks, res.sourceTag);
+      dom.kmodeLinkInput.value = '';
+      showToast(t('kmodeImportSuccess', { count: added || res.tracks.length }), 'success');
+    } else if (res.type === 'error' && res.reason === 'unsupported_url') {
+      showToast(t('kmodeUnsupportedUrl'), 'warn');
+    } else {
+      showToast(t('kmodeImportNone'), 'warn');
+    }
+  } catch (err) {
+    showToast(err?.message || t('kmodeImportNone'), 'warn');
+  } finally {
+    dom.kmodeLinkSubmitBtn.disabled = false;
+    setKModeProgressUI(false);
+    state.kmodeDraft.importAbort = null;
+  }
+}
+
+async function runKModeEntriesImport(entries, sourceTag = 'Custom List') {
+  if (!entries.length) {
+    showToast(t('kmodeImportNone'), 'warn');
+    return;
+  }
+  if (state.kmodeDraft.importAbort) state.kmodeDraft.importAbort.abort();
+  const controller = new AbortController();
+  state.kmodeDraft.importAbort = controller;
+
+  dom.kmodeImportTextBtn.disabled = true;
+  setKModeProgressUI(true, { done: 0, total: entries.length, matched: 0 });
+
+  try {
+    const res = await resolveEntriesToTracks(entries, {
+      country: settings.lang === 'id' ? 'ID' : 'US',
+      signal: controller.signal,
+      onProgress: (p) => setKModeProgressUI(true, p),
+    });
+    if (res.tracks.length) {
+      const added = appendTracksToDraft(res.tracks, sourceTag);
+      showToast(t('kmodeImportSuccess', { count: added || res.tracks.length }), 'success');
+    } else {
+      showToast(t('kmodeImportNone'), 'warn');
+    }
+  } finally {
+    dom.kmodeImportTextBtn.disabled = false;
+    setKModeProgressUI(false);
+    state.kmodeDraft.importAbort = null;
+  }
+}
+
+async function handleKModeFileUpload(file) {
+  if (!file) return;
+  const text = await file.text();
+  const lower = file.name.toLowerCase();
+
+  // Suggest playlist name from filename if name input is blank
+  if (!dom.kmodeNameInput.value.trim()) {
+    const cleanFileName = file.name.replace(/\.(kmode\.)?(csv|txt|m3u8?|tsv|json)$/i, '').replace(/[_-]+/g, ' ').trim();
+    if (cleanFileName) {
+      dom.kmodeNameInput.value = cleanFileName.slice(0, 48);
+      state.kmodeDraft.name = dom.kmodeNameInput.value;
+    }
+  }
+
+  if (lower.endsWith('.json')) {
+    const parsed = parsePlaylistJson(text);
+    if (parsed) {
+      if (parsed.name && !state.kmodeDraft.name) {
+        dom.kmodeNameInput.value = parsed.name;
+        state.kmodeDraft.name = parsed.name;
+      }
+      if (parsed.emoji) {
+        state.kmodeDraft.emoji = parsed.emoji;
+        renderKModeEmojiPicker();
+      }
+      const added = appendTracksToDraft(parsed.tracks, 'KMode JSON');
+      showToast(t('kmodeImportSuccess', { count: added || parsed.tracks.length }), 'success');
+      return;
+    }
+  }
+
+  let entries = [];
+  let sourceTag = 'File Import';
+  if (lower.endsWith('.csv') || lower.endsWith('.tsv')) {
+    entries = parseCsvTracks(text);
+    sourceTag = 'CSV Import';
+  } else if (lower.endsWith('.m3u') || lower.endsWith('.m3u8')) {
+    entries = parseM3uTracks(text);
+    sourceTag = 'M3U Import';
+  } else {
+    entries = parsePlainTextLines(text);
+    sourceTag = 'TXT Import';
+  }
+
+  await runKModeEntriesImport(entries, sourceTag);
+}
+
+async function saveKModeDraft(andPlay = false) {
+  const tracks = dedupeTracks(state.kmodeDraft.tracks);
+  if (andPlay && tracks.length < 2) {
+    showToast(t('kmodeNeedSongs'), 'warn');
+    return;
+  }
+  if (!tracks.length) {
+    showToast(t('kmodeNeedSongs'), 'warn');
+    return;
+  }
+
+  const name = dom.kmodeNameInput.value.trim() || `KMode Mix #${kmodeLibrary.getAll().length + 1}`;
+  const saved = await kmodeLibrary.savePlaylist({
+    id: state.kmodeDraft.id,
+    name,
+    emoji: state.kmodeDraft.emoji,
+    sourceTag: state.kmodeDraft.sourceTag,
+    tracks,
+  });
+
+  closeModal('kmodeEditorModal');
+  renderKModeHub(false);
+  showToast(t('kmodeSavedToast', { name: saved.name, count: saved.tracks.length }), 'success');
+
+  if (andPlay) {
+    startKModeSession(saved);
   }
 }
 
@@ -3229,7 +4181,13 @@ function searchLocalCatalog(query) {
   const nq = normalizeText(query);
   if (!nq) return [];
   const base = infinitePool.getAllTracks();
-  const source = state.customArtist ? [...state.customArtist.tracks, ...base] : base;
+  const extra =
+    state.mode === 'kmode' && state.kmodeActivePlaylist?.tracks?.length
+      ? state.kmodeActivePlaylist.tracks
+      : state.customArtist
+      ? state.customArtist.tracks
+      : [];
+  const source = extra.length ? [...extra, ...base] : base;
   const scored = [];
   const seen = new Set();
   for (const s of source) {
@@ -3362,7 +4320,7 @@ function hideSuggestions() {
 }
 
 // ============================================================================
-// Deep Links (#room= & #c=), Sharing & Stats Mastery Modal
+// Deep Links (#room=, #kmode=, & #c=), Sharing & Stats Mastery Modal
 // ============================================================================
 
 async function checkIncomingHash() {
@@ -3374,6 +4332,23 @@ async function checkIncomingHash() {
     dom.joinCodeInput.focus();
     showToast(`Room ${roomCode}`, 'success');
     return true;
+  }
+
+  const kmodeShared = decodeKModeHash(window.location.hash);
+  if (kmodeShared) {
+    history.replaceState(null, '', window.location.pathname + window.location.search);
+    const tracks = await lookupTracksByIds(kmodeShared.ids);
+    if (tracks.length >= 2) {
+      const saved = await kmodeLibrary.savePlaylist({
+        name: kmodeShared.name,
+        emoji: kmodeShared.emoji,
+        sourceTag: 'KMode Share',
+        tracks,
+      });
+      showToast(t('kmodeSharedImported', { name: saved.name, count: saved.tracks.length }), 'success');
+      startKModeSession(saved);
+      return true;
+    }
   }
 
   const payload = decodeChallengeHash(window.location.hash);
@@ -3775,18 +4750,36 @@ function bindEvents() {
   dom.shareResultBtn.addEventListener('click', async () => {
     const grid = formatStageResultGrid(state.attempts, state.wonStageIndex);
     const stageStr = state.roundStatus === 'won' ? getStageLabel(state.wonStageIndex) : 'X';
+    const activeStreak =
+      state.mode === 'survival'
+        ? state.survivalStreak
+        : state.mode === 'kmode'
+        ? state.kmodeStreak
+        : state.unlimitedStreak;
+    const modeTag =
+      state.mode === 'kmode' && state.kmodeActivePlaylist
+        ? `✦ KMode (${state.kmodeActivePlaylist.name})`
+        : getDiffLabel(state.track.difficulty || 'medium');
     await copyText(
-      `🎧 SongPulse · ${getDiffLabel(state.track.difficulty || 'medium')}\n${grid}  ${stageStr} · +${state.roundScore.toLocaleString()} pts\n🔥 Streak: ${state.unlimitedStreak}`
+      `🎧 SongPulse · ${modeTag}\n${grid}  ${stageStr} · +${state.roundScore.toLocaleString()} pts\n🔥 Streak: ${activeStreak}`
     );
     showToast(t('copiedResult'), 'success');
   });
   dom.downloadCardBtn.addEventListener('click', () => {
     downloadShareCard({
-      modeLabel: state.mode.toUpperCase(),
+      modeLabel:
+        state.mode === 'kmode' && state.kmodeActivePlaylist
+          ? `KMODE · ${state.kmodeActivePlaylist.name.slice(0, 18).toUpperCase()}`
+          : state.mode.toUpperCase(),
       won: state.roundStatus === 'won',
       stageIndex: state.wonStageIndex ?? 4,
       score: state.roundScore,
-      streak: state.mode === 'survival' ? state.survivalStreak : state.unlimitedStreak,
+      streak:
+        state.mode === 'survival'
+          ? state.survivalStreak
+          : state.mode === 'kmode'
+          ? state.kmodeStreak
+          : state.unlimitedStreak,
       difficultyLabel: getDiffLabel(state.track?.difficulty || 'medium'),
       trackTitle: state.track?.title || '',
       trackArtist: state.track?.artist || '',
@@ -3913,7 +4906,9 @@ function bindEvents() {
     const cfg = onlineRoom.state.config;
     dom.startOnlineMatchBtn.disabled = true;
     try {
-      await infinitePool.ensureForFilters({ region: cfg.region, difficulty: cfg.difficulty }, cfg.rounds * 2);
+      if (!String(cfg.region).startsWith('kmode:')) {
+        await infinitePool.ensureForFilters({ region: cfg.region, difficulty: cfg.difficulty }, cfg.rounds * 2);
+      }
       const tracks = pickRandomTrackList(cfg.rounds, { region: cfg.region, difficulty: cfg.difficulty });
       onlineRoom.startMatch(tracks);
     } finally {
@@ -4089,6 +5084,166 @@ function bindEvents() {
     }
   });
 
+  // ==========================================================================
+  // KMode Hub, Active Stage Bar, Summary & Multi-Platform Studio Modal Events
+  // ==========================================================================
+
+  dom.kmodeStyleSeg?.addEventListener('click', (e) => {
+    const btn = e.target.closest('.seg-btn');
+    if (!btn) return;
+    audioEngine.playSfx('tick');
+    state.kmodeStyle = btn.dataset.kstyle;
+    syncSegGroup(dom.kmodeStyleSeg, 'kstyle', state.kmodeStyle);
+    kmodeStyleGlider?.measure();
+  });
+
+  dom.kmodeCreateBtn?.addEventListener('click', () => openKModeStudio(null));
+
+  dom.kmodeStartersGrid?.addEventListener('click', (e) => {
+    const chip = e.target.closest('.kmode-starter-chip');
+    if (chip) createKModeStarter(chip.dataset.starter);
+  });
+
+  dom.kmodePlayAgainBtn?.addEventListener('click', () => {
+    if (state.kmodeActivePlaylist) startKModeSession(state.kmodeActivePlaylist);
+    else renderKModeHub(false);
+  });
+
+  dom.kmodeSummaryShareBtn?.addEventListener('click', async () => {
+    const pl = state.kmodeActivePlaylist;
+    const total = state.kmodeHistory.length;
+    const won = state.kmodeHistory.filter((h) => h.won).length;
+    const acc = total ? Math.round((won / total) * 100) : 0;
+    const grade = dom.kmodeGradeBadge.textContent || 'A';
+    await copyText(
+      `✦ SongPulse KMode · ${pl?.emoji || '🎧'} ${pl?.name || 'Playlist'}\n🏆 Grade ${grade} · ${won}/${total} (${acc}%) · ${state.kmodeScore.toLocaleString()} pts`
+    );
+    showToast(t('copiedResult'), 'success');
+  });
+
+  dom.kmodeSummaryBackBtn?.addEventListener('click', () => {
+    audioEngine.playSfx('tick');
+    renderKModeHub(false);
+  });
+
+  // Active KMode Stage Toolbar
+  dom.kmodeShareActiveBtn?.addEventListener('click', () => {
+    if (state.kmodeActivePlaylist) shareKModePlaylist(state.kmodeActivePlaylist);
+  });
+  dom.kmodeRerollBtn?.addEventListener('click', () => {
+    audioEngine.playSfx('tick');
+    if (state.mode === 'kmode' && state.kmodeStyle === 'endless') {
+      advanceKModeTrack();
+    }
+  });
+  dom.kmodeSwitchPlaylistBtn?.addEventListener('click', () => switchMode('kmode'));
+
+  // Studio Modal Controls
+  dom.kmodeNameInput?.addEventListener('input', () => {
+    state.kmodeDraft.name = dom.kmodeNameInput.value;
+  });
+
+  dom.kmodeStudioTabs?.addEventListener('click', (e) => {
+    const btn = e.target.closest('.seg-btn');
+    if (!btn) return;
+    audioEngine.playSfx('tick');
+    setKModeStudioTab(btn.dataset.ktab);
+  });
+
+  dom.kmodeSearchInput?.addEventListener('input', handleKModeStudioSearchInput);
+
+  dom.kmodeAddArtistTopBtn?.addEventListener('click', async () => {
+    const q = dom.kmodeSearchInput.value.trim();
+    if (q.length < 2) return;
+    audioEngine.playSfx('tick');
+    dom.kmodeAddArtistTopBtn.disabled = true;
+    try {
+      const { artistName, tracks } = await buildCustomArtistPool(q, settings.lang === 'id' ? 'ID' : 'US');
+      const top15 = tracks.slice(0, 15);
+      if (top15.length) {
+        if (!dom.kmodeNameInput.value.trim() && artistName) {
+          dom.kmodeNameInput.value = `${artistName} Essentials`;
+          state.kmodeDraft.name = dom.kmodeNameInput.value;
+        }
+        const added = appendTracksToDraft(top15, 'KMode Studio');
+        showToast(t('kmodeImportSuccess', { count: added || top15.length }), 'success');
+        handleKModeStudioSearchInput();
+      } else {
+        showToast(t('kmodeImportNone'), 'warn');
+      }
+    } finally {
+      dom.kmodeAddArtistTopBtn.disabled = false;
+    }
+  });
+
+  dom.kmodeLinkForm?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    runKModeLinkImport();
+  });
+
+  // File Upload & Drag-and-Drop (.csv / .txt / .m3u / .m3u8 / .json)
+  dom.kmodeFileInput?.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (file) handleKModeFileUpload(file);
+    e.target.value = '';
+  });
+
+  if (dom.kmodeDropzone) {
+    ['dragenter', 'dragover'].forEach((evt) => {
+      dom.kmodeDropzone.addEventListener(evt, (e) => {
+        e.preventDefault();
+        dom.kmodeDropzone.classList.add('drag-over');
+      });
+    });
+    ['dragleave', 'drop'].forEach((evt) => {
+      dom.kmodeDropzone.addEventListener(evt, (e) => {
+        e.preventDefault();
+        dom.kmodeDropzone.classList.remove('drag-over');
+      });
+    });
+    dom.kmodeDropzone.addEventListener('drop', (e) => {
+      const file = e.dataTransfer?.files?.[0];
+      if (file) handleKModeFileUpload(file);
+    });
+  }
+
+  dom.kmodeImportTextBtn?.addEventListener('click', async () => {
+    const raw = dom.kmodePasteArea.value.trim();
+    if (!raw) return;
+    audioEngine.playSfx('tick');
+    // Check if user pasted a KMode JSON directly
+    const maybeJson = parsePlaylistJson(raw);
+    if (maybeJson) {
+      const added = appendTracksToDraft(maybeJson.tracks, 'KMode JSON');
+      dom.kmodePasteArea.value = '';
+      showToast(t('kmodeImportSuccess', { count: added || maybeJson.tracks.length }), 'success');
+      return;
+    }
+    const entries = parsePlainTextLines(raw);
+    const hasSpotify = entries.some((en) => en.type === 'spotify_track');
+    const hasYoutube = entries.some((en) => en.type === 'youtube_video');
+    const sourceTag = hasSpotify ? 'Spotify' : hasYoutube ? 'YouTube' : 'Custom List';
+    await runKModeEntriesImport(entries, sourceTag);
+    dom.kmodePasteArea.value = '';
+  });
+
+  dom.kmodeCancelImportBtn?.addEventListener('click', () => {
+    if (state.kmodeDraft.importAbort) {
+      state.kmodeDraft.importAbort.abort();
+      state.kmodeDraft.importAbort = null;
+    }
+    setKModeProgressUI(false);
+  });
+
+  dom.kmodeClearTracksBtn?.addEventListener('click', () => {
+    state.kmodeDraft.tracks = [];
+    audioEngine.playSfx('tick');
+    renderKModeDraftList();
+  });
+
+  dom.kmodeSaveOnlyBtn?.addEventListener('click', () => saveKModeDraft(false));
+  dom.kmodeSaveAndPlayBtn?.addEventListener('click', () => saveKModeDraft(true));
+
   // Global Keyboard Flow: Space = Play, R = Replay, S = Skip, Any Letter = Auto-Focus Search!
   document.addEventListener('keydown', (e) => {
     const tag = document.activeElement?.tagName;
@@ -4098,6 +5253,7 @@ function bindEvents() {
       closeModal('filterModal');
       closeModal('settingsBackdrop');
       closeModal('customArtistModal');
+      closeModal('kmodeEditorModal');
       closeModal('statsModal');
       closeModal('helpModal');
       return;
@@ -4170,6 +5326,15 @@ async function init() {
     updatePoolCountUI();
   });
   infinitePool.init();
+
+  kmodeLibrary.subscribe(() => {
+    syncKModeRegionOptions();
+    if (!dom.kmodeView.classList.contains('hidden') && !dom.kmodeHubBox.classList.contains('hidden')) {
+      renderKModeHub(false);
+    }
+  });
+  await kmodeLibrary.init();
+  syncKModeRegionOptions();
 
   const handledHash = await checkIncomingHash();
   if (!handledHash) startUnlimitedRound(false);
