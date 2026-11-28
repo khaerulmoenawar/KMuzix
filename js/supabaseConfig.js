@@ -9,8 +9,8 @@
 //
 // Catatan: Anon Key aman dipasang di frontend karena akses dilindungi Row Level Security (RLS).
 
-export const DEFAULT_SUPABASE_URL = 'https://iwhponwdxqjyesrnftar.supabase.co';
-export const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_ljAgGPih1S8U4VdZNWf3VA_wa5-xJsq';
+export const DEFAULT_SUPABASE_URL = 'https://bvvrcronoifpwnzsveue.supabase.co';
+export const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_erOL6MT7dOz1xFr-B6Zm9g_ibV_KUgX';
 
 const RUNTIME_KEY = 'songpulse_supabase_runtime_v1';
 
