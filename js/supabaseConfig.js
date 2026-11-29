@@ -1,5 +1,5 @@
 // ============================================================================
-// SongPulse Cloud Configuration (Supabase Free Tier)
+// kmuzix Cloud Configuration (Supabase Free Tier)
 // ============================================================================
 // Untuk mengaktifkan Login Lintas Perangkat, Leaderboard Global, & Auto-Matchmaking:
 // 1. Buat project gratis di https://supabase.com
@@ -12,7 +12,7 @@
 export const DEFAULT_SUPABASE_URL = 'https://bvvrcronoifpwnzsveue.supabase.co';
 export const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_erOL6MT7dOz1xFr-B6Zm9g_ibV_KUgX';
 
-const RUNTIME_KEY = 'songpulse_supabase_runtime_v1';
+const RUNTIME_KEY = 'kmuzix_supabase_runtime_v1';
 
 function normalizeSupabaseUrl(raw) {
   return String(raw || '')
