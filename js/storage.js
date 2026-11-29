@@ -1,12 +1,12 @@
 // Persistent localStorage state for settings, player profile, stats, ELO, Daily 5, Archive & Hall of Fame
 
 const KEYS = {
-  SETTINGS: 'songpulse_settings_v1',
-  PROFILE: 'songpulse_profile_v1',
-  STATS: 'songpulse_stats_v1',
-  DAILY: 'songpulse_daily_v1',
-  ARCHIVE: 'songpulse_archive_v1',
-  LEADERBOARD: 'songpulse_leaderboard_v1',
+  SETTINGS: 'kmuzix_settings_v1',
+  PROFILE: 'kmuzix_profile_v1',
+  STATS: 'kmuzix_stats_v1',
+  DAILY: 'kmuzix_daily_v1',
+  ARCHIVE: 'kmuzix_archive_v1',
+  LEADERBOARD: 'kmuzix_leaderboard_v1',
 };
 
 export const AVATAR_OPTIONS = ['🎧', '🔥', '⚡', '🎸', '🎹', '🎤', '👑', '🦊', '🐉', '👾', '💿', '🌟'];
