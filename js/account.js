@@ -1,4 +1,4 @@
-// SongPulse Cloud Account, Cross-Device Sync & PvP Ranked Matchmaking Engine
+// kmuzix Cloud Account, Cross-Device Sync & PvP Ranked Matchmaking Engine
 // - Username + Password authentication (no email confirmation needed)
 // - Full Supabase Cloud mode (Auth + PostgreSQL RLS + Realtime Presence Matchmaking)
 // - Built-in Local Vault fallback (WebCrypto salted SHA-256) so all Account & Ranked PvP
@@ -16,9 +16,9 @@ const SUPABASE_CDN_URLS = [
   'https://unpkg.com/@supabase/supabase-js@2/dist/umd/supabase.min.js',
 ];
 
-const LOCAL_ACCOUNTS_KEY = 'songpulse_local_accounts_v1';
-const LOCAL_SESSION_KEY = 'songpulse_local_session_v1';
-const LOCAL_MATCHES_KEY = 'songpulse_local_ranked_matches_v1';
+const LOCAL_ACCOUNTS_KEY = 'kmuzix_local_accounts_v1';
+const LOCAL_SESSION_KEY = 'kmuzix_local_session_v1';
+const LOCAL_MATCHES_KEY = 'kmuzix_local_ranked_matches_v1';
 
 let supabaseSdkPromise = null;
 
@@ -64,7 +64,7 @@ export function validatePassword(raw) {
 }
 
 function usernameToSyntheticEmail(lower) {
-  return `${lower}@accounts.songpulse.app`;
+  return `${lower}@accounts.kmuzix.app`;
 }
 
 async function sha256Hex(str) {
@@ -769,7 +769,7 @@ export class RankedMatchmaker {
       joinedAt: Date.now(),
     };
 
-    const channelName = `songpulse:ranked_queue:${region}`;
+    const channelName = `kmuzix:ranked_queue:${region}`;
     const channel = accountService.client.channel(channelName, {
       config: { presence: { key: this.myTicket.userId } },
     });
