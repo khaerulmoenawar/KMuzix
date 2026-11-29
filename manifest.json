@@ -1,6 +1,6 @@
 {
-  "name": "KMusic — Guess the Song from 0.1s",
-  "short_name": "KMusic",
+  "name": "KMuzix — Guess the Song from 0.1s",
+  "short_name": "KMuzix",
   "description": "Guess the song from 0.1s. Play solo, KMode personal playlists, Daily 5, Survival, or 1v1 Ranked online.",
   "start_url": "./index.html",
   "display": "standalone",
