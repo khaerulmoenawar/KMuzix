@@ -1,4 +1,4 @@
-# KMusic — Guess the Song from 0.1s
+# KMuzix — Guess the Song from 0.1s
 
 Progressive 0.1-second audio music quiz with an expandable Apple Music catalog, **KMode** personal playlists, **Cross-Device Cloud Accounts**, **Official PvP Ranked 1v1**, and **Real-Time Online Multiplayer** (1v1 Duels & 2–16 Player Party Rooms).
 
