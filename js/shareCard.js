@@ -11,8 +11,10 @@ export function downloadShareCard({
   trackTitle = '',
   trackArtist = '',
   spoilerFree = false,
+  lang = 'en',
   dailySummary = null, // Optional: { dateKey, totalScore, results: [{ won, stageIndex, diff }] }
 }) {
+  const isId = lang === 'id';
   const W = 1080;
   const H = 1350;
   const canvas = document.createElement('canvas');
@@ -20,16 +22,20 @@ export function downloadShareCard({
   canvas.height = H;
   const ctx = canvas.getContext('2d');
 
-  // Deep Obsidian Charcoal backdrop (SongPulse 3.0 Apple Music Pink palette)
+  // Deep Obsidian Charcoal backdrop (KMuzix Studio Crimson palette)
   const bg = ctx.createLinearGradient(0, 0, 0, H);
-  bg.addColorStop(0, '#130c10');
+  bg.addColorStop(0, '#140b10');
   bg.addColorStop(0.55, '#0a0a0d');
   bg.addColorStop(1, '#060608');
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
 
-  // Subtle volumetric liquid spotlight
-  const spotColor = won ? 'rgba(250, 45, 85, 0.24)' : 'rgba(239, 68, 68, 0.2)';
+  // Subtle volumetric spotlight
+  const spotColor = won
+    ? stageIndex === 0
+      ? 'rgba(251, 196, 36, 0.22)'
+      : 'rgba(250, 45, 85, 0.24)'
+    : 'rgba(239, 68, 68, 0.2)';
   const spot = ctx.createRadialGradient(W / 2, 160, 20, W / 2, 420, 680);
   spot.addColorStop(0, spotColor);
   spot.addColorStop(1, 'rgba(0,0,0,0)');
@@ -42,27 +48,43 @@ export function downloadShareCard({
   const rw = W - rx * 2;
   const rh = H - 240;
   roundRect(ctx, rx, ry, rw, rh, 48);
-  ctx.fillStyle = 'rgba(20, 20, 25, 0.92)';
+  ctx.fillStyle = 'rgba(20, 20, 25, 0.94)';
   ctx.fill();
   ctx.lineWidth = 2;
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
   ctx.stroke();
 
-  // Brand header
+  // Brand header + 4-bar equalizer glyph
+  const barX0 = W / 2 - 190;
+  const eqH = [16, 30, 22, 12];
+  eqH.forEach((h, i) => {
+    roundRect(ctx, barX0 + i * 10, 214 - h / 2, 5.5, h, 3);
+    ctx.fillStyle = i === 2 ? '#ffffff' : '#fa2d55';
+    ctx.fill();
+  });
+
   ctx.fillStyle = '#fa2d55';
   ctx.font = '700 30px "JetBrains Mono", monospace';
   ctx.textAlign = 'center';
-  ctx.fillText(`KMUSIC · ${modeLabel.toUpperCase()}`, W / 2, 224);
+  ctx.fillText(`KMUZIX · ${modeLabel.toUpperCase()}`, W / 2 + 22, 224);
+
+  const fmtNum = (n) => Number(n || 0).toLocaleString(isId ? 'id-ID' : 'en-US');
 
   if (dailySummary) {
     // Daily 5 Full Summary Card
     ctx.fillStyle = '#f3efe9';
     ctx.font = '700 84px "Space Grotesk", sans-serif';
-    ctx.fillText(`${dailySummary.totalScore.toLocaleString()}`, W / 2, 360);
+    ctx.fillText(fmtNum(dailySummary.totalScore), W / 2, 360);
 
     ctx.fillStyle = '#a69e94';
-    ctx.font = '600 32px "JetBrains Mono", monospace';
-    ctx.fillText(`OUT OF 6,000 PTS · ${dailySummary.dateKey}`, W / 2, 415);
+    ctx.font = '600 30px "JetBrains Mono", monospace';
+    ctx.fillText(
+      isId
+        ? `DARI 6.000 POIN · ${dailySummary.dateKey}`
+        : `OUT OF 6,000 PTS · ${dailySummary.dateKey}`,
+      W / 2,
+      415
+    );
 
     const rowYStart = 510;
     dailySummary.results.forEach((r, idx) => {
@@ -74,23 +96,27 @@ export function downloadShareCard({
       ctx.textAlign = 'left';
       ctx.fillStyle = '#a69e94';
       ctx.font = '600 28px "JetBrains Mono", monospace';
-      ctx.fillText(`#${idx + 1}  ${r.diff.toUpperCase()}`, rx + 96, y + 53);
+      ctx.fillText(`#${idx + 1}  ${String(r.diff || 'medium').toUpperCase()}`, rx + 96, y + 53);
 
       ctx.textAlign = 'right';
       if (r.won) {
-        const st = STAGES[r.stageIndex];
+        const st = STAGES[r.stageIndex] || STAGES[4];
         ctx.fillStyle = r.stageIndex === 0 ? '#f5a623' : '#26cf84';
         ctx.font = '700 32px "JetBrains Mono", monospace';
-        ctx.fillText(`${st.label}  ·  +${r.score} pts`, rx + rw - 96, y + 53);
+        const stLabel = isId ? st.idLabel : st.label;
+        ctx.fillText(`${stLabel}  ·  +${fmtNum(r.score)} ${isId ? 'poin' : 'pts'}`, rx + rw - 96, y + 53);
       } else {
         ctx.fillStyle = '#e5534b';
         ctx.font = '700 32px "JetBrains Mono", monospace';
-        ctx.fillText('MISSED  ·  0 pts', rx + rw - 96, y + 53);
+        ctx.fillText(isId ? 'GAGAL  ·  0 poin' : 'MISSED  ·  0 pts', rx + rw - 96, y + 53);
       }
     });
   } else {
     // Single Round Card
-    const stageText = won ? STAGES[stageIndex]?.label || '15s' : 'MISSED';
+    const stObj = STAGES[stageIndex] || STAGES[4];
+    const stageText = won
+      ? isId ? stObj.idLabel : stObj.label
+      : isId ? 'GAGAL' : 'MISSED';
     ctx.fillStyle = won ? (stageIndex === 0 ? '#f5a623' : '#26cf84') : '#e5534b';
     ctx.font = '700 132px "Space Grotesk", sans-serif';
     ctx.fillText(stageText, W / 2, 420);
@@ -99,9 +125,9 @@ export function downloadShareCard({
     ctx.font = '600 36px "Plus Jakarta Sans", sans-serif';
     const headline = won
       ? stageIndex === 0
-        ? '0.1s INSTANT CALL'
-        : 'NAMED THE TRACK'
-      : 'OUT OF CLUES';
+        ? isId ? 'TEBAKAN INSTAN 0,1 DETIK' : '0.1s INSTANT CALL'
+        : isId ? 'BERHASIL DITEBAK' : 'NAMED THE TRACK'
+      : isId ? 'KESEMPATAN HABIS' : 'OUT OF CLUES';
     ctx.fillText(headline, W / 2, 488);
 
     // 5-stage visual bar ladder
@@ -127,15 +153,15 @@ export function downloadShareCard({
       ctx.fillStyle = '#a69e94';
       ctx.font = '600 22px "JetBrains Mono", monospace';
       ctx.textAlign = 'center';
-      ctx.fillText(st.label, curX + segW / 2, barY + 94);
+      ctx.fillText(isId ? st.idLabel : st.label, curX + segW / 2, barY + 94);
       curX += segW + gap;
     });
 
     // Stats strip
     const statY = 760;
     const cols = [
-      { label: 'SCORE', value: `+${score}` },
-      { label: 'TIER', value: difficultyLabel.toUpperCase() },
+      { label: isId ? 'SKOR' : 'SCORE', value: `+${fmtNum(score)}` },
+      { label: 'LEVEL', value: String(difficultyLabel || 'MEDIUM').toUpperCase() },
       { label: 'STREAK', value: `${streak}` },
     ];
     cols.forEach((c, i) => {
@@ -162,7 +188,11 @@ export function downloadShareCard({
     } else {
       ctx.fillStyle = '#a69e94';
       ctx.font = '600 30px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText('Can you name a song in 0.1 seconds?', W / 2, 996);
+      ctx.fillText(
+        isId ? 'Bisa tebak lagu ini dari 0,1 detik?' : 'Can you name a song in 0.1 seconds?',
+        W / 2,
+        996
+      );
     }
   }
 
@@ -170,10 +200,14 @@ export function downloadShareCard({
   ctx.textAlign = 'center';
   ctx.fillStyle = '#736c63';
   ctx.font = '600 26px "JetBrains Mono", monospace';
-  ctx.fillText('kmusic · guess the song from 0.1s', W / 2, H - 56);
+  ctx.fillText(
+    isId ? 'kmuzix · tebak lagu dari 0,1 detik' : 'kmuzix · guess the song from 0.1s',
+    W / 2,
+    H - 56
+  );
 
   const link = document.createElement('a');
-  link.download = `kmusic-score-${Date.now()}.png`;
+  link.download = `kmuzix-score-${Date.now()}.png`;
   link.href = canvas.toDataURL('image/png');
   link.click();
 }

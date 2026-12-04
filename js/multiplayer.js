@@ -26,7 +26,7 @@ const ICE_CONFIG = {
   ],
 };
 
-const ROOM_PREFIX = 'songpulse-v2-rm-';
+const ROOM_PREFIX = 'kmuzix-v2-rm-';
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const PLAYER_COLORS = [
   '#f5a623', '#26cf84', '#38bdf8', '#e5534b',
@@ -45,7 +45,7 @@ function loadPeerJS() {
     const tryNext = () => {
       if (idx >= PEERJS_URLS.length) {
         peerLoaderPromise = null;
-        reject(new Error('Failed to load WebRTC P2P library'));
+        reject(new Error('ERR_PEERJS_LOAD'));
         return;
       }
       const script = document.createElement('script');
@@ -121,6 +121,9 @@ export class OnlineRoomManager {
     this.rtGuestPingTimer = null;
     this.joinRetryHandle = null;
     this.lastHostSeenAt = 0;
+    this.connectTimers = new Set();
+    this.hostLeaveTimer = null;
+    this.sessionNonce = 0;
 
     this.isHost = false;
     this.myId = null;
@@ -137,7 +140,7 @@ export class OnlineRoomManager {
     // Host-only secret queue of full track objects (never exposed early!)
     this.secretTracks = [];
     this.roundTimerHandle = null;
-    this.buzzIntervalHandle = null;
+    this.buzzTimers = [];
     this.countdownHandle = null;
     this.audioBarrierHandle = null;
     this.autoNextHandle = null;
@@ -319,13 +322,29 @@ export class OnlineRoomManager {
     return this._createRoomPeerJS({ profile, elo, accountId, config });
   }
 
+  _trackTimer(fn, ms) {
+    const h = setTimeout(() => {
+      this.connectTimers.delete(h);
+      fn();
+    }, ms);
+    this.connectTimers.add(h);
+    return h;
+  }
+
+  _clearTrackedTimer(h) {
+    if (!h) return;
+    clearTimeout(h);
+    this.connectTimers.delete(h);
+  }
+
   _createRoomSupabase({ sbClient, profile, elo, accountId, config }) {
     const code = generateRoomCode();
     const myId = `host_${code}_${Math.random().toString(36).slice(2, 7)}`;
+    const myNonce = this.sessionNonce;
 
     return new Promise((resolve, reject) => {
       let settled = false;
-      const channel = sbClient.channel(`songpulse:room:${code}`, {
+      const channel = sbClient.channel(`kmuzix:room:${code}`, {
         config: {
           broadcast: { self: false, ack: false },
           presence: { key: myId },
@@ -336,11 +355,11 @@ export class OnlineRoomManager {
       this.rtClient = sbClient;
       this.rtChannel = channel;
 
-      const timeout = setTimeout(() => {
-        if (!settled) {
+      const timeout = this._trackTimer(() => {
+        if (!settled && this.sessionNonce === myNonce) {
           settled = true;
           this.leave();
-          reject(new Error('Connection to room server timed out'));
+          reject(new Error('ERR_ROOM_TIMEOUT'));
         }
       }, 10000);
 
@@ -359,20 +378,21 @@ export class OnlineRoomManager {
           if (!key || key === myId || !this.isHost || !this.state) return;
           const prev = this.rtPresenceLeaveTimers.get(key);
           if (prev) clearTimeout(prev);
+          const graceMs = this.state?.config?.ranked ? 7500 : 4500;
           const handle = setTimeout(() => {
             this.rtPresenceLeaveTimers.delete(key);
             if (!this.rtChannel || !this.state) return;
             if (!this._getPresenceKeys(this.rtChannel).has(key)) {
               this._handleGuestDisconnect(key);
             }
-          }, 2200);
+          }, graceMs);
           this.rtPresenceLeaveTimers.set(key, handle);
         })
         .subscribe(async (status) => {
           if (status === 'SUBSCRIBED') {
-            if (settled) return;
+            if (settled || this.sessionNonce !== myNonce) return;
             settled = true;
-            clearTimeout(timeout);
+            this._clearTrackedTimer(timeout);
             this.isHost = true;
             this.myId = myId;
             this.roomCode = code;
@@ -386,11 +406,11 @@ export class OnlineRoomManager {
             this._emitState();
             resolve(this.state);
           } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-            if (!settled) {
+            if (!settled && this.sessionNonce === myNonce) {
               settled = true;
-              clearTimeout(timeout);
+              this._clearTrackedTimer(timeout);
               this.leave();
-              reject(new Error('Could not connect to realtime room'));
+              reject(new Error('ERR_ROOM_CONNECT'));
             }
           }
         });
@@ -401,6 +421,7 @@ export class OnlineRoomManager {
     const Peer = await loadPeerJS();
     const code = generateRoomCode();
     const peerId = `${ROOM_PREFIX}${code}`;
+    const myNonce = this.sessionNonce;
 
     return new Promise((resolve, reject) => {
       let settled = false;
@@ -408,18 +429,18 @@ export class OnlineRoomManager {
       this.transport = 'peerjs';
       this.peer = peer;
 
-      const timeout = setTimeout(() => {
-        if (!settled) {
+      const timeout = this._trackTimer(() => {
+        if (!settled && this.sessionNonce === myNonce) {
           settled = true;
           this.leave();
-          reject(new Error('Connection to signaling server timed out'));
+          reject(new Error('ERR_SIGNAL_TIMEOUT'));
         }
       }, 12000);
 
       peer.on('open', (id) => {
-        if (settled) return;
+        if (settled || this.sessionNonce !== myNonce) return;
         settled = true;
-        clearTimeout(timeout);
+        this._clearTrackedTimer(timeout);
         this.isHost = true;
         this.myId = id;
         this.roomCode = code;
@@ -433,12 +454,12 @@ export class OnlineRoomManager {
       peer.on('connection', (conn) => this._handleIncomingGuest(conn));
 
       peer.on('error', (err) => {
-        if (!settled) {
+        if (!settled && this.sessionNonce === myNonce) {
           settled = true;
-          clearTimeout(timeout);
+          this._clearTrackedTimer(timeout);
           this.leave();
           reject(err);
-        } else {
+        } else if (this.sessionNonce === myNonce) {
           this.onSystemNotice('peer_error', err?.type || 'error');
         }
       });
@@ -455,20 +476,33 @@ export class OnlineRoomManager {
 
     const sbClient = await accountService.ensureRealtimeClient();
     if (sbClient) {
-      return this._joinRoomSupabase({ sbClient, cleanCode, profile, elo, accountId });
+      try {
+        return await this._joinRoomSupabase({ sbClient, cleanCode, profile, elo, accountId });
+      } catch (err) {
+        if (err?.message === 'ROOM_FULL' || err?.message === 'ROOM_IN_PROGRESS') {
+          throw err;
+        }
+        // Fallback to PeerJS if Host fell back to WebRTC
+        this.leave(false);
+        try {
+          return await this._joinRoomPeerJS({ cleanCode, profile, elo, accountId });
+        } catch {
+          throw err;
+        }
+      }
     }
     return this._joinRoomPeerJS({ cleanCode, profile, elo, accountId });
   }
 
   _joinRoomSupabase({ sbClient, cleanCode, profile, elo, accountId }) {
     const myId = `guest_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+    const myNonce = this.sessionNonce;
 
     return new Promise((resolve, reject) => {
       let settled = false;
       let hostDroppedHandled = false;
-      let hostLeaveTimer = null;
 
-      const channel = sbClient.channel(`songpulse:room:${cleanCode}`, {
+      const channel = sbClient.channel(`kmuzix:room:${cleanCode}`, {
         config: {
           broadcast: { self: false, ack: false },
           presence: { key: myId },
@@ -484,15 +518,16 @@ export class OnlineRoomManager {
       this.lastHostSeenAt = Date.now();
 
       const clearJoinTimers = () => {
-        clearTimeout(timeout);
+        this._clearTrackedTimer(timeout);
         clearInterval(this.joinRetryHandle);
         this.joinRetryHandle = null;
       };
 
       const handleHostDropped = () => {
-        if (hostDroppedHandled) return;
+        if (hostDroppedHandled || this.sessionNonce !== myNonce) return;
         hostDroppedHandled = true;
-        clearTimeout(hostLeaveTimer);
+        clearTimeout(this.hostLeaveTimer);
+        this.hostLeaveTimer = null;
         clearJoinTimers();
         if (!settled) {
           settled = true;
@@ -542,7 +577,7 @@ export class OnlineRoomManager {
             .catch(() => {});
 
           if (
-            Date.now() - this.lastHostSeenAt > 12000 &&
+            Date.now() - this.lastHostSeenAt > 14000 &&
             !this._hasHostInPresence(channel)
           ) {
             handleHostDropped();
@@ -551,11 +586,11 @@ export class OnlineRoomManager {
       };
 
       const handleIncoming = (msg) => {
-        if (!msg) return;
+        if (!msg || this.rtChannel !== channel) return;
         this.lastHostSeenAt = Date.now();
-        if (hostLeaveTimer) {
-          clearTimeout(hostLeaveTimer);
-          hostLeaveTimer = null;
+        if (this.hostLeaveTimer) {
+          clearTimeout(this.hostLeaveTimer);
+          this.hostLeaveTimer = null;
         }
 
         if (msg.type === 'JOIN_REJECTED') {
@@ -570,7 +605,6 @@ export class OnlineRoomManager {
 
         if (msg.type === 'ROOM_STATE') {
           if (!settled) {
-            // Wait until Host has registered us inside state.players
             const amRegistered = Boolean(msg.state?.players?.some((p) => p.id === myId));
             if (!amRegistered) {
               sendHello();
@@ -613,14 +647,14 @@ export class OnlineRoomManager {
         }
       };
 
-      const timeout = setTimeout(() => {
-        if (!settled) {
+      const timeout = this._trackTimer(() => {
+        if (!settled && this.sessionNonce === myNonce) {
           settled = true;
           clearJoinTimers();
           this.leave();
           reject(new Error('ROOM_NOT_FOUND'));
         }
-      }, 12000);
+      }, 9000);
 
       channel
         .on('broadcast', { event: 'to_all' }, ({ payload }) => handleIncoming(payload))
@@ -635,9 +669,9 @@ export class OnlineRoomManager {
         .on('presence', { event: 'join' }, ({ newPresences }) => {
           const hostJoined = Array.isArray(newPresences) && newPresences.some((p) => p?.role === 'host');
           if (hostJoined) {
-            if (hostLeaveTimer) {
-              clearTimeout(hostLeaveTimer);
-              hostLeaveTimer = null;
+            if (this.hostLeaveTimer) {
+              clearTimeout(this.hostLeaveTimer);
+              this.hostLeaveTimer = null;
             }
             if (!settled) sendHello();
           }
@@ -648,12 +682,14 @@ export class OnlineRoomManager {
             (p) => p?.role === 'host' || p?.id === this.state?.hostId
           );
           if (hostLeft) {
-            clearTimeout(hostLeaveTimer);
-            hostLeaveTimer = setTimeout(() => {
+            clearTimeout(this.hostLeaveTimer);
+            const graceMs = this.state?.config?.ranked ? 7500 : 4500;
+            this.hostLeaveTimer = setTimeout(() => {
+              this.hostLeaveTimer = null;
               if (this.rtChannel === channel && !this._hasHostInPresence(channel)) {
                 handleHostDropped();
               }
-            }, 2500);
+            }, graceMs);
           }
         })
         .subscribe(async (status) => {
@@ -667,7 +703,7 @@ export class OnlineRoomManager {
               if (!settled) sendHello();
             }, 900);
           } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-            if (!settled) {
+            if (!settled && this.sessionNonce === myNonce) {
               settled = true;
               clearJoinTimers();
               this.leave();
@@ -681,6 +717,7 @@ export class OnlineRoomManager {
   async _joinRoomPeerJS({ cleanCode, profile, elo = 1000, accountId = null }) {
     const Peer = await loadPeerJS();
     const hostPeerId = `${ROOM_PREFIX}${cleanCode}`;
+    const myNonce = this.sessionNonce;
 
     return new Promise((resolve, reject) => {
       let settled = false;
@@ -688,15 +725,16 @@ export class OnlineRoomManager {
       this.transport = 'peerjs';
       this.peer = peer;
 
-      const timeout = setTimeout(() => {
-        if (!settled) {
+      const timeout = this._trackTimer(() => {
+        if (!settled && this.sessionNonce === myNonce) {
           settled = true;
           this.leave();
           reject(new Error('ROOM_NOT_FOUND'));
         }
-      }, 13000);
+      }, 10000);
 
       peer.on('open', (myId) => {
+        if (this.sessionNonce !== myNonce) return;
         this.isHost = false;
         this.myId = myId;
         this.roomCode = cleanCode;
@@ -716,10 +754,11 @@ export class OnlineRoomManager {
         });
 
         conn.on('data', (msg) => {
+          if (this.sessionNonce !== myNonce) return;
           if (msg?.type === 'JOIN_REJECTED') {
             if (!settled) {
               settled = true;
-              clearTimeout(timeout);
+              this._clearTrackedTimer(timeout);
               this.leave();
               reject(new Error(msg.reason || 'ROOM_FULL'));
             }
@@ -732,7 +771,13 @@ export class OnlineRoomManager {
             this.state = msg.state;
             if (!settled) {
               settled = true;
-              clearTimeout(timeout);
+              this._clearTrackedTimer(timeout);
+              clearInterval(this.rtGuestPingTimer);
+              this.rtGuestPingTimer = setInterval(() => {
+                if (this.hostConn?.open) {
+                  this.hostConn.send({ type: 'PING', clientSentAt: Date.now() });
+                }
+              }, 4000);
               resolve(this.state);
             }
             this._emitState();
@@ -760,11 +805,12 @@ export class OnlineRoomManager {
 
         let hostDroppedHandled = false;
         const handleHostDropped = () => {
-          if (hostDroppedHandled) return;
+          if (hostDroppedHandled || this.sessionNonce !== myNonce) return;
           hostDroppedHandled = true;
           if (!settled) {
             settled = true;
-            clearTimeout(timeout);
+            this._clearTrackedTimer(timeout);
+            this.leave(false);
             reject(new Error('ROOM_NOT_FOUND'));
           } else {
             const snap = this.state ? structuredClone(this.state) : null;
@@ -782,19 +828,20 @@ export class OnlineRoomManager {
         conn.peerConnection?.addEventListener?.('iceconnectionstatechange', () => {
           const st = conn.peerConnection?.iceConnectionState;
           if (st === 'failed' || st === 'closed' || st === 'disconnected') {
-            setTimeout(() => {
+            this._trackTimer(() => {
+              if (this.sessionNonce !== myNonce) return;
               const st2 = conn.peerConnection?.iceConnectionState;
               if (!conn.open || st2 === 'failed' || st2 === 'closed' || st2 === 'disconnected') {
                 handleHostDropped();
               }
-            }, 1200);
+            }, 1500);
           }
         });
 
         conn.on('error', (err) => {
-          if (!settled) {
+          if (!settled && this.sessionNonce === myNonce) {
             settled = true;
-            clearTimeout(timeout);
+            this._clearTrackedTimer(timeout);
             this.leave();
             reject(err);
           }
@@ -802,9 +849,9 @@ export class OnlineRoomManager {
       });
 
       peer.on('error', (err) => {
-        if (!settled) {
+        if (!settled && this.sessionNonce === myNonce) {
           settled = true;
-          clearTimeout(timeout);
+          this._clearTrackedTimer(timeout);
           this.leave();
           reject(err);
         }
@@ -839,8 +886,9 @@ export class OnlineRoomManager {
   }
 
   _handleIncomingGuest(conn) {
+    const myNonce = this.sessionNonce;
     conn.on('data', (msg) => {
-      if (!this.state || !this.isHost) return;
+      if (!this.state || !this.isHost || this.sessionNonce !== myNonce) return;
       this._handleHostPayload(conn.peer, msg, conn);
     });
 
@@ -848,12 +896,13 @@ export class OnlineRoomManager {
     conn.peerConnection?.addEventListener?.('iceconnectionstatechange', () => {
       const st = conn.peerConnection?.iceConnectionState;
       if (st === 'failed' || st === 'closed' || st === 'disconnected') {
-        setTimeout(() => {
+        this._trackTimer(() => {
+          if (this.sessionNonce !== myNonce) return;
           const st2 = conn.peerConnection?.iceConnectionState;
           if (!conn.open || st2 === 'failed' || st2 === 'closed' || st2 === 'disconnected') {
             this._handleGuestDisconnect(conn.peer);
           }
-        }, 1200);
+        }, 1500);
       }
     });
   }
@@ -1077,6 +1126,12 @@ export class OnlineRoomManager {
     this._sendToHost({ type: 'SKIP' });
   }
 
+  updateMyElo(elo) {
+    if (!this.state) return;
+    const cleanElo = Math.max(400, Math.round(Number(elo || 1000)));
+    this._sendToHost({ type: 'UPDATE_ELO', elo: cleanElo });
+  }
+
   sendReaction(emoji) {
     const me = this.getMe();
     if (!me) return;
@@ -1107,6 +1162,7 @@ export class OnlineRoomManager {
     this.state.totalRounds = this.secretTracks.length;
     this.state.roundIndex = 0;
     this.state.roundHistory = [];
+    this.state.forfeitWinnerId = null;
 
     const startLives = this.state.config.ruleset === 'knockout' ? 2 : 99;
     this.state.players.forEach((p) => {
@@ -1136,6 +1192,7 @@ export class OnlineRoomManager {
     if (!this.isHost || !this.state) return;
     this._clearAllTimers();
     this.state.phase = 'lobby';
+    this.state.forfeitWinnerId = null;
     this.state.currentTrackPublic = null;
     this.state.currentTrackRevealed = null;
     this.state.roundHistory = [];
@@ -1171,12 +1228,13 @@ export class OnlineRoomManager {
     this.state.syncedBuzzStage = 0;
     this.state.roundWinnerId = null;
     this.state.roundStartedAt = null;
+    this.state.roundDurationMs = null;
     this.state.roundEndsAt = null;
     this.state.nextRoundAt = null;
     this.state.currentTrackRevealed = null;
-    // Zero-spoiler public envelope! Never includes title, artist, album, or artwork!
+    // Zero-spoiler public envelope! Masks Apple trackId & never includes title, artist, album, or artwork!
     this.state.currentTrackPublic = {
-      id: track.id,
+      id: `vs_r${idx}_${Date.now().toString(36)}`,
       previewUrl: track.previewUrl,
       difficulty: track.difficulty || 'medium',
       genre: track.genre || 'pop',
@@ -1230,6 +1288,7 @@ export class OnlineRoomManager {
 
     this.state.phase = 'playing';
     this.state.roundStartedAt = now;
+    this.state.roundDurationMs = durationSec * 1000;
     this.state.roundEndsAt = now + durationSec * 1000;
     this.state.syncedBuzzStage = 0;
 
@@ -1251,7 +1310,7 @@ export class OnlineRoomManager {
     if (isBuzz) {
       const schedule = [6000, 12000, 18000, 25000]; // 0.1s -> 0.5s -> 2s -> 8s -> 15s
       schedule.forEach((ms, idx) => {
-        setTimeout(() => {
+        const h = setTimeout(() => {
           if (this.state?.phase === 'playing' && this.state.roundStartedAt === now) {
             this.state.syncedBuzzStage = idx + 1;
             this.state.players.forEach((p) => {
@@ -1260,6 +1319,7 @@ export class OnlineRoomManager {
             this._broadcastState();
           }
         }, ms);
+        this.buzzTimers.push(h);
       });
     }
   }
@@ -1272,6 +1332,15 @@ export class OnlineRoomManager {
     if (msg.type === 'REACTION') {
       this.onReaction(msg);
       this._sendToAllGuests(msg);
+      return;
+    }
+
+    if (msg.type === 'UPDATE_ELO') {
+      const nextElo = Math.max(400, Math.round(Number(msg.elo || player.elo || 1000)));
+      if (player.elo !== nextElo) {
+        player.elo = nextElo;
+        this._broadcastState();
+      }
       return;
     }
 
@@ -1337,7 +1406,8 @@ export class OnlineRoomManager {
 
       if (verdict.status === 'correct') {
         const elapsedMs = Math.max(100, Date.now() - this.state.roundStartedAt);
-        const totalMs = Math.max(1000, this.state.roundEndsAt - this.state.roundStartedAt);
+        // Use immutable roundDurationMs so sudden-death 8s shrink doesn't distort 2nd solver's speed bonus!
+        const totalMs = Math.max(1000, this.state.roundDurationMs || (this.state.roundEndsAt - this.state.roundStartedAt));
         const speedFrac = Math.max(0, 1 - elapsedMs / totalMs);
         const base = STAGES[effectiveStage]?.basePoints || 200;
         const mult = DIFF_MULTIPLIERS[secret.difficulty || 'medium'] || 1;
@@ -1449,7 +1519,7 @@ export class OnlineRoomManager {
 
   _endHostRound() {
     if (!this.state || this.state.phase !== 'playing') return;
-    clearTimeout(this.roundTimerHandle);
+    this._clearAllTimers();
 
     const secret = this.secretTracks[this.state.roundIndex];
     const isKnockout = this.state.config.ruleset === 'knockout';
@@ -1516,17 +1586,24 @@ export class OnlineRoomManager {
     clearTimeout(this.countdownHandle);
     clearTimeout(this.audioBarrierHandle);
     clearTimeout(this.autoNextHandle);
-    clearInterval(this.buzzIntervalHandle);
+    this.buzzTimers.forEach((h) => clearTimeout(h));
+    this.buzzTimers = [];
   }
 
   leave(notifyReset = true) {
+    this.sessionNonce += 1;
     this._clearAllTimers();
     clearInterval(this.pingIntervalHandle);
     clearInterval(this.rtGuestPingTimer);
     clearInterval(this.joinRetryHandle);
+    clearTimeout(this.hostLeaveTimer);
     this.pingIntervalHandle = null;
     this.rtGuestPingTimer = null;
     this.joinRetryHandle = null;
+    this.hostLeaveTimer = null;
+
+    this.connectTimers.forEach((h) => clearTimeout(h));
+    this.connectTimers.clear();
 
     this.rtPresenceLeaveTimers.forEach((h) => clearTimeout(h));
     this.rtPresenceLeaveTimers.clear();

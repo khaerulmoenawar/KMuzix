@@ -427,10 +427,24 @@ export class AccountService {
 
     if (this.mode === 'cloud' && this.client) {
       const email = usernameToSyntheticEmail(uCheck.lower);
-      const { data, error } = await this.client.auth.signInWithPassword({
+      let { data, error } = await this.client.auth.signInWithPassword({
         email,
         password: pCheck.pw,
       });
+
+      // Backward-compatible fallback for accounts registered before the KMuzix rename
+      if (error || !data?.user) {
+        const legacyEmail = `${uCheck.lower}@accounts.songpulse.app`;
+        const legacyRes = await this.client.auth.signInWithPassword({
+          email: legacyEmail,
+          password: pCheck.pw,
+        });
+        if (!legacyRes.error && legacyRes.data?.user) {
+          data = legacyRes.data;
+          error = null;
+        }
+      }
+
       if (error || !data?.user) throw new Error('ERR_BAD_CREDS');
 
       const restored = await this._loadCloudProfile(data.user.id);
@@ -569,6 +583,7 @@ export class AccountService {
     oppName = 'Opponent',
     oppAvatar = '⚡',
     oppElo = 1000,
+    oppEloDelta = null,
     oppScore = 0,
     outcome = 'win',
     eloBefore = 1000,
@@ -577,6 +592,16 @@ export class AccountService {
     forfeit = false,
     isHost = true,
   }) {
+    const validOppUuid = oppAccountId && /^[0-9a-f-]{36}$/i.test(oppAccountId) ? oppAccountId : null;
+    const computedOppDelta =
+      typeof oppEloDelta === 'number'
+        ? oppEloDelta
+        : outcome === 'win'
+        ? -Math.abs(eloDelta)
+        : outcome === 'loss'
+        ? Math.abs(eloDelta)
+        : 0;
+
     const entry = {
       id: `rm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       room_code: roomCode || 'RANKED',
@@ -587,13 +612,13 @@ export class AccountService {
       player_a_score: myScore,
       player_a_elo_before: eloBefore,
       player_a_elo_delta: eloDelta,
-      player_b_id: oppAccountId || null,
+      player_b_id: validOppUuid,
       player_b_name: oppName,
       player_b_avatar: oppAvatar,
       player_b_score: oppScore,
       player_b_elo_before: oppElo,
-      player_b_elo_delta: outcome === 'win' ? -Math.abs(eloDelta) : outcome === 'loss' ? Math.abs(eloDelta) : 0,
-      winner_id: outcome === 'win' ? this.user?.id || 'me' : outcome === 'loss' ? oppAccountId || 'opp' : null,
+      player_b_elo_delta: computedOppDelta,
+      winner_id: outcome === 'win' ? this.user?.id || 'me' : outcome === 'loss' ? validOppUuid || 'opp' : null,
       rounds_count: roundsCount,
       forfeit: Boolean(forfeit),
       outcome,
@@ -605,8 +630,9 @@ export class AccountService {
     localList.unshift(entry);
     writeLocalJson(LOCAL_MATCHES_KEY, localList.slice(0, 30));
 
-    // In Supabase Cloud mode, let Host (or Forfeit survivor) write the canonical match row
-    if (this.mode === 'cloud' && this.client && this.isLoggedIn() && (isHost || forfeit)) {
+    // In Supabase Cloud mode, let Host (or Forfeit survivor, or signed-in Guest when Host isn't logged in) write canonical row
+    const shouldWriteCloud = isHost || forfeit || !validOppUuid;
+    if (this.mode === 'cloud' && this.client && this.isLoggedIn() && shouldWriteCloud) {
       try {
         await this.client.from('ranked_matches').insert({
           room_code: entry.room_code,
@@ -617,7 +643,7 @@ export class AccountService {
           player_a_score: entry.player_a_score,
           player_a_elo_before: entry.player_a_elo_before,
           player_a_elo_delta: entry.player_a_elo_delta,
-          player_b_id: oppAccountId && /^[0-9a-f-]{36}$/i.test(oppAccountId) ? oppAccountId : null,
+          player_b_id: validOppUuid,
           player_b_name: entry.player_b_name,
           player_b_avatar: entry.player_b_avatar,
           player_b_score: entry.player_b_score,
@@ -626,8 +652,8 @@ export class AccountService {
           winner_id:
             outcome === 'win'
               ? this.user.id
-              : outcome === 'loss' && oppAccountId && /^[0-9a-f-]{36}$/i.test(oppAccountId)
-              ? oppAccountId
+              : outcome === 'loss' && validOppUuid
+              ? validOppUuid
               : null,
           rounds_count: entry.rounds_count,
           forfeit: entry.forfeit,
@@ -798,7 +824,9 @@ export class RankedMatchmaker {
         eloRange: tol >= 9000 ? 'ANY' : `±${tol}`,
       });
 
-      const candidates = players
+      // Deterministic sorted queue prevents 3-player split-brain (pair adjacent compatible players)
+      const sortedAll = [...players].sort((a, b) => String(a.userId).localeCompare(String(b.userId)));
+      const candidates = sortedAll
         .filter((p) => p.userId !== this.myTicket.userId)
         .filter((p) => Math.abs((p.elo || 1000) - this.myTicket.elo) <= tol)
         .sort((a, b) => Math.abs(a.elo - this.myTicket.elo) - Math.abs(b.elo - this.myTicket.elo));
@@ -806,28 +834,38 @@ export class RankedMatchmaker {
       if (!candidates.length) return;
       const opp = candidates[0];
 
-      // Deterministic Host election: lexicographically smaller userId opens WebRTC room & broadcasts match!
-      if (this.myTicket.userId < opp.userId) {
+      // Deterministic Host election: lexicographically smaller userId opens room & broadcasts match!
+      if (String(this.myTicket.userId) < String(opp.userId)) {
         this.pairingLock = true;
         try {
           const roomCode = await createHostRoom(region);
-          await this.channel.send({
-            type: 'broadcast',
-            event: 'match_found',
-            payload: {
-              hostUserId: this.myTicket.userId,
-              hostName: this.myTicket.username,
-              hostAvatar: this.myTicket.avatar,
-              hostElo: this.myTicket.elo,
-              guestUserId: opp.userId,
-              guestName: opp.username,
-              guestAvatar: opp.avatar,
-              guestElo: opp.elo,
-              roomCode,
-              region,
-            },
-          });
-          this.cancel();
+          const payload = {
+            hostUserId: this.myTicket.userId,
+            hostName: this.myTicket.username,
+            hostAvatar: this.myTicket.avatar,
+            hostElo: this.myTicket.elo,
+            guestUserId: opp.userId,
+            guestName: opp.username,
+            guestAvatar: opp.avatar,
+            guestElo: opp.elo,
+            roomCode,
+            region,
+          };
+          // Send twice spaced 250ms apart to guarantee delivery before channel cleanup
+          if (this.channel) {
+            await this.channel.send({ type: 'broadcast', event: 'match_found', payload });
+            setTimeout(() => {
+              if (this.channel === channel) {
+                channel.send({ type: 'broadcast', event: 'match_found', payload }).catch(() => {});
+              }
+            }, 250);
+          }
+          setTimeout(() => {
+            if (this.channel === channel) this.cancel();
+          }, 600);
+          this.searching = false;
+          clearInterval(this.tickTimer);
+          this.tickTimer = null;
           this.onMatched({
             role: 'host',
             roomCode,
@@ -846,7 +884,7 @@ export class RankedMatchmaker {
         inspectQueue();
       })
       .on('broadcast', { event: 'match_found' }, ({ payload }) => {
-        if (!this.searching || !payload) return;
+        if (!this.searching || this.pairingLock || !payload) return;
         if (payload.guestUserId === this.myTicket.userId) {
           this.pairingLock = true;
           this.cancel();
@@ -862,6 +900,11 @@ export class RankedMatchmaker {
         if (status === 'SUBSCRIBED') {
           await channel.track(this.myTicket);
           inspectQueue();
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          if (this.searching) {
+            this.cancel();
+            this.onError(new Error('QUEUE_CONNECT_FAILED'));
+          }
         }
       });
 

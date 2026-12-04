@@ -1,4 +1,4 @@
-// Auto-verified Apple Music catalog for SongPulse (494 studio tracks)
+// Auto-verified Apple Music catalog for KMuzix (494 studio tracks)
 // All trackIds are permanent Apple Music identifiers; previewUrls auto-refresh via iTunes lookup if ever needed.
 export const CATALOG = [
   {

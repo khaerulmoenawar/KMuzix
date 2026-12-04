@@ -1,5 +1,5 @@
-// KMode — Personal Playlist Arena Engine for SongPulse
-// - IndexedDB multi-playlist persistence (with localStorage fallback)
+// KMode — Personal Playlist Arena Engine for KMuzix
+// - IndexedDB multi-playlist persistence (with localStorage fallback + legacy migration)
 // - Built-in Apple Music 100M+ studio search & album import
 // - Official multi-platform importers: Deezer JSONP playlists, Apple Music albums/songs,
 //   Spotify track links & Exportify CSV, YouTube/YT Music links, M3U/M3U8, TXT, JSON, & Share Links (#kmode=)
@@ -12,21 +12,25 @@ import {
 } from './itunes.js';
 import { normalizeText } from './scoring.js';
 
-const IDB_NAME = 'songpulse_kmode_v1';
+const IDB_NAME = 'kmuzix_kmode_v1';
+const LEGACY_IDB_NAME = 'songpulse_kmode_v1';
 const IDB_STORE = 'playlists';
-const LS_FALLBACK_KEY = 'songpulse_kmode_playlists_v1';
+const LS_FALLBACK_KEY = 'kmuzix_kmode_playlists_v1';
+const LEGACY_LS_KEY = 'songpulse_kmode_playlists_v1';
 
 export const KMODE_EMOJIS = ['🎧', '💿', '🔥', '🌙', '⚡', '🌸', '🎸', '👑'];
 
 // ============================================================================
-// IndexedDB + LocalStorage Persistence
+// IndexedDB + LocalStorage Persistence (Cached Singleton Connection)
 // ============================================================================
 
-function openDb() {
+let _dbPromise = null;
+
+function openDbByName(name) {
   return new Promise((resolve) => {
     if (typeof indexedDB === 'undefined') return resolve(null);
     try {
-      const req = indexedDB.open(IDB_NAME, 1);
+      const req = indexedDB.open(name, 1);
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains(IDB_STORE)) {
@@ -41,17 +45,23 @@ function openDb() {
   });
 }
 
-async function idbLoadAll() {
-  const db = await openDb();
-  if (!db) {
-    try {
-      const raw = localStorage.getItem(LS_FALLBACK_KEY);
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
+function openDb() {
+  if (_dbPromise) return _dbPromise;
+  _dbPromise = openDbByName(IDB_NAME).then((db) => {
+    if (!db) _dbPromise = null;
+    else {
+      db.onclose = () => {
+        _dbPromise = null;
+      };
     }
-  }
+    return db;
+  });
+  return _dbPromise;
+}
+
+function readAllFromDb(db) {
   return new Promise((resolve) => {
+    if (!db) return resolve([]);
     try {
       const tx = db.transaction(IDB_STORE, 'readonly');
       const req = tx.objectStore(IDB_STORE).getAll();
@@ -61,6 +71,41 @@ async function idbLoadAll() {
       resolve([]);
     }
   });
+}
+
+async function idbLoadAll() {
+  const db = await openDb();
+  if (!db) {
+    try {
+      let raw = localStorage.getItem(LS_FALLBACK_KEY);
+      if (!raw) {
+        const legacy = localStorage.getItem(LEGACY_LS_KEY);
+        if (legacy) {
+          localStorage.setItem(LS_FALLBACK_KEY, legacy);
+          raw = legacy;
+        }
+      }
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  }
+  const rows = await readAllFromDb(db);
+  if (rows.length) return rows;
+
+  // One-time silent migration from legacy songpulse_kmode_v1 DB if present
+  try {
+    const legacyDb = await openDbByName(LEGACY_IDB_NAME);
+    if (legacyDb) {
+      const legacyRows = await readAllFromDb(legacyDb);
+      legacyDb.close();
+      if (legacyRows.length) {
+        for (const r of legacyRows) await idbPut(r);
+        return legacyRows;
+      }
+    }
+  } catch {}
+  return [];
 }
 
 async function idbPut(playlist) {
@@ -155,6 +200,8 @@ export function computeKModeGrade(accuracyPct, instantRatePct = 0) {
   return 'C';
 }
 
+const GRADE_ORDER = { '': -1, C: 0, B: 1, A: 2, S: 3, 'S+': 4 };
+
 // ============================================================================
 // Share Link Encoding & Decoding (#kmode=...)
 // ============================================================================
@@ -206,7 +253,7 @@ export function decodeKModeHash(hashStr = '') {
 export function exportPlaylistToJson(playlist) {
   return JSON.stringify(
     {
-      format: 'songpulse-kmode-v1',
+      format: 'kmuzix-kmode-v1',
       name: playlist.name,
       emoji: playlist.emoji || '🎧',
       sourceTag: playlist.sourceTag || 'KMode',
@@ -239,18 +286,25 @@ export function parsePlaylistJson(text) {
 // Official Deezer JSONP Helper (Zero CORS Issues, Official Public API)
 // ============================================================================
 
-function fetchDeezerJsonp(path, timeoutMs = 9000) {
+function fetchDeezerJsonp(path, timeoutMs = 9000, signal = null) {
   return new Promise((resolve, reject) => {
-    const cbName = `__spDzCb_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
+    if (signal?.aborted) return reject(new Error('ABORTED'));
+    const cbName = `__kmDzCb_${Date.now()}_${Math.floor(Math.random() * 1e6)}`;
     const script = document.createElement('script');
     const sep = path.includes('?') ? '&' : '?';
     const src = `https://api.deezer.com${path}${sep}output=jsonp&callback=${cbName}`;
 
     let finished = false;
+    const onAbort = () => {
+      cleanup();
+      reject(new Error('ABORTED'));
+    };
+
     const cleanup = () => {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onAbort);
       try {
         delete window[cbName];
       } catch {
@@ -259,20 +313,22 @@ function fetchDeezerJsonp(path, timeoutMs = 9000) {
       script.remove();
     };
 
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+
     const timer = setTimeout(() => {
       cleanup();
-      reject(new Error('Deezer request timed out'));
+      reject(new Error('ERR_DEEZER_TIMEOUT'));
     }, timeoutMs);
 
     window[cbName] = (data) => {
       cleanup();
-      if (data?.error) reject(new Error(data.error.message || 'Deezer API error'));
+      if (data?.error) reject(new Error(data.error.message || 'ERR_DEEZER_API'));
       else resolve(data);
     };
 
     script.onerror = () => {
       cleanup();
-      reject(new Error('Could not reach Deezer API'));
+      reject(new Error('ERR_DEEZER_UNREACHABLE'));
     };
 
     script.src = src;
@@ -348,7 +404,7 @@ function splitCsvRows(text, delimiter = ',') {
       } else {
         field += ch;
       }
-    } else if (ch === '"') {
+    } else if (ch === '"' && field.length === 0) {
       inQuotes = true;
     } else if (ch === delimiter) {
       row.push(field.trim());
@@ -373,9 +429,10 @@ export function parseCsvTracks(rawText) {
   if (!cleaned) return [];
 
   const firstLine = cleaned.split(/\r?\n/)[0] || '';
-  const tabCount = (firstLine.match(/\t/g) || []).length;
-  const commaCount = (firstLine.match(/,/g) || []).length;
-  const semiCount = (firstLine.match(/;/g) || []).length;
+  const strippedFirst = firstLine.replace(/"[^"]*"/g, '');
+  const tabCount = (strippedFirst.match(/\t/g) || []).length;
+  const commaCount = (strippedFirst.match(/,/g) || []).length;
+  const semiCount = (strippedFirst.match(/;/g) || []).length;
   const delimiter = tabCount >= commaCount && tabCount > 0 ? '\t' : semiCount > commaCount ? ';' : ',';
 
   const rows = splitCsvRows(cleaned, delimiter);
@@ -390,11 +447,12 @@ export function parseCsvTracks(rawText) {
     /^(artist\s*name\(s\)|artist\s*names?|artists?|performer|band|artis|penyanyi)/.test(h)
   );
 
-  // If no header row recognized, assume column 0 = Title or Artist, column 1 = Artist or Title
+  // If no header row recognized, assume column 0 = Title, column 1 = Artist (prevent tIdx === aIdx!)
   const hasHeader = titleCol !== -1 || artistCol !== -1;
   const startIdx = hasHeader ? 1 : 0;
-  const tIdx = titleCol !== -1 ? titleCol : 0;
-  const aIdx = artistCol !== -1 ? artistCol : 1;
+  let tIdx = titleCol !== -1 ? titleCol : artistCol === 0 ? 1 : 0;
+  let aIdx = artistCol !== -1 ? artistCol : tIdx === 1 ? 0 : 1;
+  if (tIdx === aIdx) aIdx = tIdx === 0 ? 1 : 0;
 
   const entries = [];
   for (let i = startIdx; i < rows.length; i++) {
@@ -445,8 +503,8 @@ function parseSingleTextLine(rawLine) {
   const line = String(rawLine || '').trim();
   if (!line || line.startsWith('#')) return null;
 
-  // 1. Spotify Track URL
-  const spTrack = line.match(/open\.spotify\.com\/(?:intl-[a-z]+\/)?track\/([A-Za-z0-9]+)/i);
+  // 1. Spotify Track URL (supports hyphenated locales like intl-pt-br)
+  const spTrack = line.match(/open\.spotify\.com\/(?:intl-[a-z-]+\/)?track\/([A-Za-z0-9]+)/i);
   if (spTrack) {
     return {
       type: 'spotify_track',
@@ -455,16 +513,16 @@ function parseSingleTextLine(rawLine) {
     };
   }
 
-  // 2. Apple Music Song or Album URL
+  // 2. Apple Music Song or Album URL (supports slugless /album/id12345 too)
   const amUrl = line.match(/music\.apple\.com\/[^\s]+/i);
   if (amUrl) {
     const full = amUrl[0].startsWith('http') ? amUrl[0] : `https://${amUrl[0]}`;
     const songQueryParam = full.match(/[?&]i=(\d+)/);
-    const directSong = full.match(/\/song\/[^/]+\/(\d+)/);
+    const directSong = full.match(/\/song\/(?:[^/]+\/)?(?:id)?(\d+)/);
     if (songQueryParam || directSong) {
       return { type: 'apple_song', id: (songQueryParam || directSong)[1], rawQuery: full };
     }
-    const albumMatch = full.match(/\/album\/[^/]+\/(\d+)/);
+    const albumMatch = full.match(/\/album\/(?:[^/]+\/)?(?:id)?(\d+)/);
     if (albumMatch) {
       return { type: 'apple_album', id: albumMatch[1], rawQuery: full };
     }
@@ -488,7 +546,7 @@ function parseSingleTextLine(rawLine) {
     return { type: 'deezer_track', id: dzTrack[1], rawQuery: line };
   }
 
-  // 5. Plain text song line ("1. Artist - Title", "Title — Artist", "Title by Artist", or bare title)
+  // 5. Plain text song line ("1. Artist - Title", "Title — Artist", or bare title)
   let cleaned = line
     .replace(/^\d+[\.\)\-:]\s+/, '')
     .replace(/^[-•*]\s+/, '')
@@ -509,14 +567,24 @@ function parseSingleTextLine(rawLine) {
     };
   }
 
+  // Only split "Title by Artist" when left != right and right isn't a common pronoun/lyric word ("Stand By Me")
   const byMatch = cleaned.match(/^(.+?)\s+by\s+(.+)$/i);
   if (byMatch) {
-    return {
-      type: 'query',
-      title: byMatch[1].trim(),
-      artist: byMatch[2].trim(),
-      rawQuery: cleaned,
-    };
+    const left = byMatch[1].trim();
+    const right = byMatch[2].trim();
+    if (
+      left.length >= 3 &&
+      right.length >= 3 &&
+      left.toLowerCase() !== right.toLowerCase() &&
+      !/^(me|you|my|the|your|side|night|day|hand|myself|design|chance|heart)$/i.test(right)
+    ) {
+      return {
+        type: 'query',
+        title: left,
+        artist: right,
+        rawQuery: cleaned,
+      };
+    }
   }
 
   return { type: 'query', title: cleaned, artist: '', rawQuery: cleaned };
@@ -557,6 +625,7 @@ export async function resolveEntriesToTracks(entries = [], { country = 'ID', sig
   let done = 0;
 
   const notify = (label = '') => {
+    if (signal?.aborted) return;
     onProgress?.({ done, total, matched: resolved.length, skipped: skipped.length, currentLabel: label });
   };
 
@@ -576,7 +645,7 @@ export async function resolveEntriesToTracks(entries = [], { country = 'ID', sig
 
       try {
         if (entry.type === 'apple_song') {
-          const track = await lookupTrackById(entry.id);
+          const track = await lookupTrackById(entry.id, { signal });
           if (track) foundList = [track];
         } else if (entry.type === 'apple_album') {
           const col = await lookupAppleMusicCollection(entry.id, { country, signal });
@@ -604,7 +673,7 @@ export async function resolveEntriesToTracks(entries = [], { country = 'ID', sig
             if (track) foundList = [track];
           }
         } else if (entry.type === 'deezer_track') {
-          const dz = await fetchDeezerJsonp(`/track/${entry.id}`).catch(() => null);
+          const dz = await fetchDeezerJsonp(`/track/${entry.id}`, 9000, signal).catch(() => null);
           if (dz?.title) {
             label = `${dz.title} — ${dz.artist?.name || ''}`;
             const track = await resolveSongQuery({
@@ -655,8 +724,11 @@ export async function resolveEntriesToTracks(entries = [], { country = 'ID', sig
           if (track) foundList = [track];
         }
       } catch {
+        if (signal?.aborted) return;
         foundList = [];
       }
+
+      if (signal?.aborted) return;
 
       if (foundList.length) {
         resolved.push(...foundList);
@@ -707,7 +779,7 @@ export async function importFromSmartUrl(rawUrl, { country = 'ID', signal, onPro
   const input = String(rawUrl || '').trim();
   if (!input) return { type: 'error', reason: 'empty' };
 
-  // 1. SongPulse KMode Share Link (#kmode=...)
+  // 1. KMuzix KMode Share Link (#kmode=...)
   const kmodePayload = decodeKModeHash(input);
   if (kmodePayload) {
     onProgress?.({ done: 0, total: kmodePayload.ids.length, matched: 0, skipped: 0, currentLabel: kmodePayload.name });
@@ -727,12 +799,12 @@ export async function importFromSmartUrl(rawUrl, { country = 'ID', signal, onPro
   const dzPlaylist = input.match(/deezer\.com\/(?:[a-z]{2}\/)?playlist\/(\d+)/i);
   if (dzPlaylist) {
     const pid = dzPlaylist[1];
-    const meta = await fetchDeezerJsonp(`/playlist/${pid}`);
+    const meta = await fetchDeezerJsonp(`/playlist/${pid}`, 9000, signal);
     const initialList = meta?.tracks?.data || [];
     let dzItems = [...initialList];
     // Fetch extra page if playlist has >50 tracks (up to 120 tracks)
-    if ((meta?.nb_tracks || 0) > dzItems.length && dzItems.length < 120) {
-      const more = await fetchDeezerJsonp(`/playlist/${pid}/tracks?index=${dzItems.length}&limit=80`).catch(() => null);
+    if ((meta?.nb_tracks || 0) > dzItems.length && dzItems.length < 120 && !signal?.aborted) {
+      const more = await fetchDeezerJsonp(`/playlist/${pid}/tracks?index=${dzItems.length}&limit=80`, 9000, signal).catch(() => null);
       if (more?.data?.length) dzItems = [...dzItems, ...more.data];
     }
     const entries = dzItems.slice(0, 120).map((dz) => ({
@@ -767,10 +839,10 @@ export async function importFromSmartUrl(rawUrl, { country = 'ID', signal, onPro
   // 4. Apple Music Song or Album URL
   if (/music\.apple\.com/i.test(input)) {
     const songQ = input.match(/[?&]i=(\d+)/);
-    const songDirect = input.match(/\/song\/[^/]+\/(\d+)/);
+    const songDirect = input.match(/\/song\/(?:[^/]+\/)?(?:id)?(\d+)/);
     if (songQ || songDirect) {
       const id = (songQ || songDirect)[1];
-      const track = await lookupTrackById(id);
+      const track = await lookupTrackById(id, { signal });
       return {
         type: 'tracks',
         sourceTag: 'Apple Music',
@@ -779,7 +851,7 @@ export async function importFromSmartUrl(rawUrl, { country = 'ID', signal, onPro
         skipped: track ? [] : [input],
       };
     }
-    const albumMatch = input.match(/\/album\/[^/]+\/(\d+)/);
+    const albumMatch = input.match(/\/album\/(?:[^/]+\/)?(?:id)?(\d+)/);
     if (albumMatch) {
       onProgress?.({ done: 0, total: 1, matched: 0, skipped: 0, currentLabel: 'Apple Music Album...' });
       const col = await lookupAppleMusicCollection(albumMatch[1], { country, signal });
@@ -805,7 +877,7 @@ export async function importFromSmartUrl(rawUrl, { country = 'ID', signal, onPro
   }
 
   // 5. Spotify Playlist URL -> Official Spotify oEmbed preview + 5-sec guide!
-  const spPlaylist = input.match(/open\.spotify\.com\/(?:intl-[a-z]+\/)?playlist\/([A-Za-z0-9]+)/i);
+  const spPlaylist = input.match(/open\.spotify\.com\/(?:intl-[a-z-]+\/)?playlist\/([A-Za-z0-9]+)/i);
   if (spPlaylist) {
     const cleanUrl = `https://open.spotify.com/playlist/${spPlaylist[1]}`;
     const oe = await fetchSpotifyOembed(cleanUrl, signal).catch(() => null);
@@ -819,7 +891,7 @@ export async function importFromSmartUrl(rawUrl, { country = 'ID', signal, onPro
   }
 
   // 6. Spotify Track URL(s) -> Official Spotify oEmbed + Apple Music resolve!
-  const spTracks = [...input.matchAll(/open\.spotify\.com\/(?:intl-[a-z]+\/)?track\/([A-Za-z0-9]+)/gi)];
+  const spTracks = [...input.matchAll(/open\.spotify\.com\/(?:intl-[a-z-]+\/)?track\/([A-Za-z0-9]+)/gi)];
   if (spTracks.length) {
     const entries = spTracks.map((m) => ({
       type: 'spotify_track',
@@ -908,7 +980,7 @@ export class KModeLibrary {
 
     const record = {
       id: existing?.id || `km_${now}_${Math.random().toString(36).slice(2, 7)}`,
-      name: String(name || 'Playlist KMode').trim().slice(0, 48),
+      name: String(name || 'KMode Playlist').trim().slice(0, 48),
       emoji: emoji || existing?.emoji || '🎧',
       sourceTag: sourceTag || existing?.sourceTag || 'KMode',
       createdAt: existing?.createdAt || now,
@@ -943,7 +1015,9 @@ export class KModeLibrary {
     if (score > (pl.bestScore || 0)) pl.bestScore = score;
     if (accuracyPct > (pl.bestAccuracy || 0)) {
       pl.bestAccuracy = accuracyPct;
-      if (grade) pl.bestGrade = grade;
+    }
+    if (grade && (GRADE_ORDER[grade] ?? -1) > (GRADE_ORDER[pl.bestGrade || ''] ?? -1)) {
+      pl.bestGrade = grade;
     }
     pl.updatedAt = Date.now();
     await idbPut(pl);

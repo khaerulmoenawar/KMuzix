@@ -59,9 +59,25 @@ export const DEFAULT_STATS = {
   genreWins: { pop: 0, rock: 0, alternative: 0, hiphop: 0, rnb: 0, electronic: 0, kpop: 0 },
 };
 
+const LEGACY_KEYS = {
+  [KEYS.SETTINGS]: 'songpulse_settings_v1',
+  [KEYS.PROFILE]: 'songpulse_profile_v1',
+  [KEYS.STATS]: 'songpulse_stats_v1',
+  [KEYS.DAILY]: 'songpulse_daily_v1',
+  [KEYS.ARCHIVE]: 'songpulse_archive_v1',
+  [KEYS.LEADERBOARD]: 'songpulse_leaderboard_v1',
+};
+
 function readJson(key, fallback) {
   try {
-    const raw = localStorage.getItem(key);
+    let raw = localStorage.getItem(key);
+    if (!raw && LEGACY_KEYS[key]) {
+      const legacyRaw = localStorage.getItem(LEGACY_KEYS[key]);
+      if (legacyRaw) {
+        localStorage.setItem(key, legacyRaw);
+        raw = legacyRaw;
+      }
+    }
     if (!raw) return structuredClone(fallback);
     const parsed = JSON.parse(raw);
     if (Array.isArray(fallback)) return Array.isArray(parsed) ? parsed : structuredClone(fallback);
@@ -173,7 +189,7 @@ export function recordRoundStat({ won, stageIndex, difficulty, genre }) {
 }
 
 const RANK_TIERS = [
-  { tier: 'bronze', name: 'Bronze', min: 0, max: 950, icon: '●', color: '#cd7f32', hasDiv: true },
+  { tier: 'bronze', name: 'Bronze', min: 400, max: 950, icon: '●', color: '#cd7f32', hasDiv: true },
   { tier: 'silver', name: 'Silver', min: 950, max: 1150, icon: '◆', color: '#cbd5e1', hasDiv: true },
   { tier: 'gold', name: 'Gold', min: 1150, max: 1350, icon: '★', color: '#facc15', hasDiv: true },
   { tier: 'platinum', name: 'Platinum', min: 1350, max: 1550, icon: '✦', color: '#38bdf8', hasDiv: true },
@@ -235,14 +251,11 @@ export function getRankBadge(eloInput) {
       subMin = Math.round(t.min + step * 2);
       subMax = t.max;
     }
-  } else if (t.tier === 'bronze') {
-    subMin = 400;
   }
 
   const label = division ? `${t.name} ${division}` : t.name;
-  const floor = t.tier === 'bronze' && subMin === 0 ? 400 : subMin;
   const progressPct = nextTier
-    ? Math.max(4, Math.min(100, Math.round(((elo - floor) / Math.max(1, subMax - floor)) * 100)))
+    ? Math.max(4, Math.min(100, Math.round(((elo - subMin) / Math.max(1, subMax - subMin)) * 100)))
     : 100;
 
   let nextTierLabel = nextTier ? (nextTier.hasDiv ? `${nextTier.name} III` : nextTier.name) : 'MAX';

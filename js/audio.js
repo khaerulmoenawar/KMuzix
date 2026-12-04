@@ -1,8 +1,9 @@
-// Studio-Grade Web Audio Engine for SongPulse
+// Studio-Grade Web Audio Engine for KMuzix
 // - Sample-accurate 0.1s / 0.5s / 2s / 8s / 15s / 30s playback via AudioBufferSourceNode
+// - Monotonic playback request token eliminates async overlap & stale-round audio races
 // - Real PCM RMS onset detection for "Smart Cue" (zero silent 0.1s intros!)
 // - Real decoded 72-bar waveform peaks + live FFT AnalyserNode for radial visualizer & reactive spotlight
-// - Automatic iTunes previewUrl refresh fallback + graceful HTML5 <audio> fallback
+// - Raw ArrayBuffer pre-fetching even before first gesture + automatic Apple CDN refresh fallback
 // - Synthesized zero-latency Studio & Arcade UI SFX
 
 import { lookupTrackById } from './itunes.js';
@@ -18,9 +19,11 @@ class StudioAudioEngine {
     this.sfxEnabled = true;
     this.style = 'studio'; // 'studio' | 'arcade'
 
-    // Decoded buffer cache: trackId -> { buffer, smartCueOffset, peaks15, peaksFull, duration }
+    // Decoded buffer cache: trackKey -> { buffer, smartCueOffset, peaks15Smart, peaks15Start, peaksFull, duration }
     this.cache = new Map();
     this.inflight = new Map();
+    // Raw ArrayBuffer pre-warm cache before AudioContext unlocks
+    this.rawPrefetch = new Map();
 
     // Active clip playback state
     this.activeSource = null;
@@ -28,12 +31,34 @@ class StudioAudioEngine {
     this.fallbackAudio = null;
     this.fallbackTimer = null;
 
+    // Monotonic sequence token to cancel stale async playSlice calls cleanly
+    this._playSeq = 0;
+
     this.isPlaying = false;
     this.playStartCtxTime = 0;
     this.playOffsetSec = 0;
     this.playDurationSec = 0;
     this.playMode = 'clue'; // 'clue' | 'preview'
     this.onEndedCallback = null;
+  }
+
+  _trackKey(track) {
+    if (!track) return '';
+    return String(track.id || track.previewUrl || '');
+  }
+
+  isTrackCached(track) {
+    const key = this._trackKey(track);
+    return Boolean(key && this.cache.has(key));
+  }
+
+  _putCache(key, entry) {
+    if (this.cache.has(key)) this.cache.delete(key);
+    while (this.cache.size >= 18) {
+      const oldestKey = this.cache.keys().next().value;
+      this.cache.delete(oldestKey);
+    }
+    this.cache.set(key, entry);
   }
 
   ensureContext() {
@@ -55,6 +80,17 @@ class StudioAudioEngine {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
+  }
+
+  async _safeResumeContext(ctx, timeoutMs = 450) {
+    if (!ctx || ctx.state === 'running') return true;
+    try {
+      await Promise.race([
+        ctx.resume(),
+        new Promise((resolve) => setTimeout(resolve, timeoutMs)),
+      ]);
+    } catch {}
+    return ctx.state === 'running';
   }
 
   setVolume(val) {
@@ -142,9 +178,16 @@ class StudioAudioEngine {
     return raw.map((v) => Math.max(0.1, Math.min(1, Math.pow(v / maxVal, 0.72))));
   }
 
+  async _fetchAudioBytes(targetUrl) {
+    if (!targetUrl) return null;
+    const res = await fetch(targetUrl, { mode: 'cors' });
+    if (!res.ok) return null;
+    return res.arrayBuffer();
+  }
+
   async loadTrack(track) {
     if (!track) throw new Error('No track');
-    const key = String(track.id || track.previewUrl);
+    const key = this._trackKey(track);
     if (this.cache.has(key)) return this.cache.get(key);
     if (this.inflight.has(key)) return this.inflight.get(key);
 
@@ -152,28 +195,29 @@ class StudioAudioEngine {
       let url = track.previewUrl;
       let arrayBuf = null;
 
-      const tryFetch = async (targetUrl) => {
-        if (!targetUrl) return null;
-        const res = await fetch(targetUrl, { mode: 'cors' });
-        if (!res.ok) return null;
-        return res.arrayBuffer();
-      };
-
-      try {
-        arrayBuf = await tryFetch(url);
-      } catch {
-        arrayBuf = null;
+      // Consume pre-warmed ArrayBuffer if already fetched before first gesture
+      if (this.rawPrefetch.has(key)) {
+        arrayBuf = this.rawPrefetch.get(key);
+        this.rawPrefetch.delete(key);
       }
 
-      // If cached Apple CDN URL failed/expired, auto-refresh live by permanent trackId!
-      if (!arrayBuf && track.id) {
+      if (!arrayBuf) {
+        try {
+          arrayBuf = await this._fetchAudioBytes(url);
+        } catch {
+          arrayBuf = null;
+        }
+      }
+
+      // If cached Apple CDN URL failed/expired, auto-refresh live by permanent numeric trackId!
+      if (!arrayBuf && track.id && /^\d+$/.test(String(track.id))) {
         const fresh = await lookupTrackById(track.id);
         if (fresh?.previewUrl) {
           url = fresh.previewUrl;
           track.previewUrl = fresh.previewUrl;
           if (!track.artwork && fresh.artwork) track.artwork = fresh.artwork;
           try {
-            arrayBuf = await tryFetch(url);
+            arrayBuf = await this._fetchAudioBytes(url);
           } catch {
             arrayBuf = null;
           }
@@ -181,9 +225,9 @@ class StudioAudioEngine {
       }
 
       if (!arrayBuf) {
-        // Fallback metadata for HTML5 <audio> element mode
+        // Fallback metadata for HTML5 <audio> element mode (do NOT permanently cache transient network error)
         if (!url) throw new Error('No previewUrl available');
-        const entry = {
+        return {
           buffer: null,
           fallbackUrl: url,
           smartCueOffset: 0,
@@ -192,8 +236,6 @@ class StudioAudioEngine {
           peaks15Start: this.syntheticPeaks((track.id || 1) + 7, 72),
           peaksFull: this.syntheticPeaks((track.id || 1) + 19, 80),
         };
-        this.cache.set(key, entry);
-        return entry;
       }
 
       const ctx = this.ensureContext();
@@ -210,12 +252,7 @@ class StudioAudioEngine {
           peaks15Start: this.computePeaks(decoded, 0, 15, 72),
           peaksFull: this.computePeaks(decoded, 0, decoded.duration, 80),
         };
-        // Keep cache bounded to 18 tracks for low RAM footprint
-        if (this.cache.size >= 18) {
-          const oldestKey = this.cache.keys().next().value;
-          this.cache.delete(oldestKey);
-        }
-        this.cache.set(key, entry);
+        this._putCache(key, entry);
         return entry;
       } catch {
         const entry = {
@@ -227,7 +264,7 @@ class StudioAudioEngine {
           peaks15Start: this.syntheticPeaks((track.id || 1) + 7, 72),
           peaksFull: this.syntheticPeaks((track.id || 1) + 19, 80),
         };
-        this.cache.set(key, entry);
+        this._putCache(key, entry);
         return entry;
       }
     })();
@@ -241,17 +278,29 @@ class StudioAudioEngine {
   }
 
   preloadTrack(track) {
-    if (!track) return;
-    // Only preload after AudioContext exists or via lightweight fetch
-    const key = String(track.id || track.previewUrl);
-    if (this.cache.has(key) || this.inflight.has(key)) return;
+    if (!track || !track.previewUrl) return;
+    const key = this._trackKey(track);
+    if (!key || this.cache.has(key) || this.inflight.has(key)) return;
     if (this.ctx) {
       this.loadTrack(track).catch(() => {});
+      return;
     }
+    // Pre-warm network bytes even before the user unlocks AudioContext!
+    if (this.rawPrefetch.has(key)) return;
+    this._fetchAudioBytes(track.previewUrl)
+      .then((buf) => {
+        if (!buf || this.cache.has(key)) return;
+        while (this.rawPrefetch.size >= 6) {
+          const oldest = this.rawPrefetch.keys().next().value;
+          this.rawPrefetch.delete(oldest);
+        }
+        this.rawPrefetch.set(key, buf);
+      })
+      .catch(() => {});
   }
 
   syntheticPeaks(seed, count) {
-    let x = Number(seed) || 42;
+    let x = Number(String(seed).replace(/\D/g, '')) || 42;
     const out = [];
     for (let i = 0; i < count; i++) {
       x = (x * 1664525 + 1013904223) >>> 0;
@@ -261,6 +310,7 @@ class StudioAudioEngine {
   }
 
   stop() {
+    this._playSeq += 1;
     if (this.activeSource) {
       try {
         this.activeSource.onended = null;
@@ -281,34 +331,39 @@ class StudioAudioEngine {
     }
     if (this.fallbackAudio) {
       try {
+        this.fallbackAudio.onended = null;
         this.fallbackAudio.pause();
-        this.fallbackAudio.currentTime = 0;
       } catch {}
     }
     this.isPlaying = false;
     this.onEndedCallback = null;
   }
 
-  async playSlice(track, { durationSec, cueMode = 'smart', mode = 'clue', startAtSec = null, onEnded = null } = {}) {
+  async playSlice(track, { durationSec, cueMode = 'smart', mode = 'clue', startAtSec = null, relativeOffsetSec = 0, onEnded = null } = {}) {
     this.stop();
+    const mySeq = this._playSeq;
+
     const ctx = this.ensureContext();
-    if (ctx.state === 'suspended') await ctx.resume();
+    const resumed = await this._safeResumeContext(ctx, 450);
+    if (mySeq !== this._playSeq) return null;
 
     const loaded = await this.loadTrack(track);
+    if (mySeq !== this._playSeq) return null;
 
-    if (loaded.buffer) {
+    if (loaded.buffer && resumed) {
       const buf = loaded.buffer;
+      const cueOrigin = mode === 'preview' ? 0 : cueMode === 'smart' ? loaded.smartCueOffset : 0;
       const baseOffset =
         startAtSec !== null
-          ? Math.max(0, Math.min(buf.duration - 0.1, startAtSec))
-          : mode === 'preview'
-          ? 0
-          : cueMode === 'smart'
-          ? loaded.smartCueOffset
-          : 0;
+          ? Math.max(0, Math.min(buf.duration - 0.08, startAtSec))
+          : Math.max(0, Math.min(buf.duration - 0.08, cueOrigin + Math.max(0, relativeOffsetSec || 0)));
 
       const maxAvail = Math.max(0.08, buf.duration - baseOffset);
-      const dur = Math.min(durationSec || maxAvail, maxAvail);
+      const requestedDur =
+        mode === 'clue' && relativeOffsetSec > 0 && durationSec
+          ? Math.max(0.08, durationSec - relativeOffsetSec)
+          : durationSec || maxAvail;
+      const dur = Math.min(requestedDur, maxAvail);
 
       const src = ctx.createBufferSource();
       src.buffer = buf;
@@ -332,14 +387,19 @@ class StudioAudioEngine {
       this.isPlaying = true;
       this.playMode = mode;
       this.playStartCtxTime = now;
-      this.playOffsetSec = mode === 'preview' ? baseOffset : 0;
+      this.playOffsetSec = mode === 'preview' ? baseOffset : Math.max(0, relativeOffsetSec || 0);
       this.playDurationSec = dur;
       this.onEndedCallback = onEnded;
 
       src.onended = () => {
+        try {
+          src.disconnect();
+          env.disconnect();
+        } catch {}
         if (this.activeSource === src) {
           this.isPlaying = false;
           this.activeSource = null;
+          this.activeGain = null;
           const cb = this.onEndedCallback;
           this.onEndedCallback = null;
           if (cb) cb();
@@ -350,29 +410,67 @@ class StudioAudioEngine {
       return loaded;
     }
 
-    // Graceful HTML5 <audio> fallback
+    if (loaded.buffer && !resumed) {
+      // Autoplay blocked by browser policy (non-gesture call); let UI fall back to idle gracefully
+      const err = new Error('AUTOPLAY_BLOCKED');
+      err.code = 'AUTOPLAY_BLOCKED';
+      throw err;
+    }
+
+    // Graceful HTML5 <audio> fallback (metadata-safe seek + accurate remaining duration)
     if (!this.fallbackAudio) {
       this.fallbackAudio = new Audio();
       this.fallbackAudio.preload = 'auto';
     }
     const audio = this.fallbackAudio;
     audio.volume = this.volume;
-    if (audio.src !== loaded.fallbackUrl) {
+
+    const needsSrcChange = audio.src !== loaded.fallbackUrl;
+    if (needsSrcChange) {
       audio.src = loaded.fallbackUrl;
+      await new Promise((resolve) => {
+        if (audio.readyState >= 1) return resolve();
+        const done = () => {
+          audio.removeEventListener('loadedmetadata', done);
+          audio.removeEventListener('error', done);
+          resolve();
+        };
+        audio.addEventListener('loadedmetadata', done, { once: true });
+        audio.addEventListener('error', done, { once: true });
+        setTimeout(done, 2500);
+      });
+      if (mySeq !== this._playSeq) return null;
     }
-    const offset = startAtSec !== null ? startAtSec : 0;
-    audio.currentTime = offset;
-    const dur = durationSec || 30;
+
+    const mediaDur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : loaded.duration || 30;
+    const offset =
+      startAtSec !== null
+        ? Math.max(0, Math.min(mediaDur - 0.1, startAtSec))
+        : Math.max(0, Math.min(mediaDur - 0.1, relativeOffsetSec || 0));
+    try {
+      audio.currentTime = offset;
+    } catch {}
+
+    const maxRemain = Math.max(0.08, mediaDur - offset);
+    const requestedDur =
+      mode === 'clue' && relativeOffsetSec > 0 && durationSec
+        ? Math.max(0.08, durationSec - relativeOffsetSec)
+        : durationSec || maxRemain;
+    const dur = Math.min(requestedDur, maxRemain);
 
     this.isPlaying = true;
     this.playMode = mode;
     this.playStartCtxTime = performance.now() / 1000;
-    this.playOffsetSec = mode === 'preview' ? offset : 0;
+    this.playOffsetSec = mode === 'preview' ? offset : Math.max(0, relativeOffsetSec || 0);
     this.playDurationSec = dur;
     this.onEndedCallback = onEnded;
 
-    await audio.play();
-    this.fallbackTimer = setTimeout(() => {
+    const finishFallback = () => {
+      if (mySeq !== this._playSeq) return;
+      if (this.fallbackTimer) {
+        clearTimeout(this.fallbackTimer);
+        this.fallbackTimer = null;
+      }
       if (this.isPlaying) {
         audio.pause();
         this.isPlaying = false;
@@ -380,7 +478,16 @@ class StudioAudioEngine {
         this.onEndedCallback = null;
         if (cb) cb();
       }
-    }, Math.round(dur * 1000));
+    };
+
+    audio.onended = finishFallback;
+    await audio.play();
+    if (mySeq !== this._playSeq) {
+      audio.pause();
+      return null;
+    }
+    this.playStartCtxTime = performance.now() / 1000;
+    this.fallbackTimer = setTimeout(finishFallback, Math.round(dur * 1000));
 
     return loaded;
   }
@@ -399,7 +506,7 @@ class StudioAudioEngine {
     return 0;
   }
 
-  // Live FFT spectrum & RMS energy [0..1] for 60fps ring visualizer + reactive spotlight
+  // Live FFT spectrum & RMS energy [0..1] for 60–240Hz ring visualizer + reactive spotlight
   getLiveAudioMetrics() {
     if (!this.isPlaying || !this.analyser || !this.freqData) {
       return { energy: 0, bass: 0, bins: null };
@@ -421,10 +528,11 @@ class StudioAudioEngine {
   }
 
   // Tactile synthesized UI SFX (zero audio files, ultra crisp!)
-  playSfx(type) {
+  playSfx(type, { streak = 0 } = {}) {
     if (!this.sfxEnabled) return;
     try {
       const ctx = this.ensureContext();
+      if (ctx.state === 'suspended') return;
       const now = ctx.currentTime;
       const isArcade = this.style === 'arcade';
       const vol = Math.min(0.28, this.volume * 0.28);
@@ -443,24 +551,32 @@ class StudioAudioEngine {
         g.connect(ctx.destination);
         osc.start(now + startOffset);
         osc.stop(now + startOffset + dur + 0.02);
+        osc.onended = () => {
+          try {
+            osc.disconnect();
+            g.disconnect();
+          } catch {}
+        };
       };
 
       if (type === 'tick') {
         tone(isArcade ? 880 : 620, 0, 0.045, isArcade ? 'square' : 'triangle', 0.35, isArcade ? 1120 : 420);
       } else if (type === 'skip') {
-        tone(isArcade ? 440 : 340, 0, 0.09, isArcade ? 'square' : 'sine', 0.45, isArcade ? 620 : 480);
+        tone(isArcade ? 440 : 340, 0, 0.085, isArcade ? 'square' : 'sine', 0.42, isArcade ? 620 : 480);
       } else if (type === 'wrong') {
-        tone(isArcade ? 210 : 185, 0, 0.16, isArcade ? 'sawtooth' : 'triangle', 0.6, 130);
-        tone(isArcade ? 155 : 145, 0.08, 0.18, isArcade ? 'sawtooth' : 'sine', 0.45, 110);
+        tone(isArcade ? 210 : 185, 0, 0.14, isArcade ? 'sawtooth' : 'triangle', 0.56, 130);
+        tone(isArcade ? 155 : 145, 0.07, 0.16, isArcade ? 'sawtooth' : 'sine', 0.42, 110);
       } else if (type === 'warm') {
         tone(523.25, 0, 0.11, isArcade ? 'square' : 'triangle', 0.5);
-        tone(659.25, 0.09, 0.16, isArcade ? 'square' : 'triangle', 0.55);
+        tone(659.25, 0.085, 0.16, isArcade ? 'square' : 'triangle', 0.55);
       } else if (type === 'win') {
+        // Gentle harmonic pitch lift as streak climbs (up to +4 semitones)
+        const pitchMult = Math.pow(2, Math.min(streak, 8) * 0.5 / 12);
         const w = isArcade ? 'square' : 'triangle';
-        tone(523.25, 0, 0.14, w, 0.55);
-        tone(659.25, 0.08, 0.16, w, 0.55);
-        tone(783.99, 0.16, 0.22, w, 0.6);
-        tone(1046.5, 0.24, 0.38, 'sine', 0.65);
+        tone(523.25 * pitchMult, 0, 0.14, w, 0.55);
+        tone(659.25 * pitchMult, 0.08, 0.16, w, 0.55);
+        tone(783.99 * pitchMult, 0.16, 0.22, w, 0.6);
+        tone(1046.5 * pitchMult, 0.24, 0.38, 'sine', 0.65);
       } else if (type === 'instant') {
         // Special sparkling studio chord for 0.1s instinct nail!
         const notes = [523.25, 659.25, 783.99, 987.77, 1318.51, 1567.98];

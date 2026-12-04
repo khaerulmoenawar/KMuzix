@@ -57,11 +57,11 @@ function guessGenre(primaryGenre = '') {
   return 'pop';
 }
 
-export async function lookupTrackById(trackId) {
+export async function lookupTrackById(trackId, { signal } = {}) {
   const key = String(trackId);
   if (lookupCache.has(key)) return lookupCache.get(key);
   try {
-    const res = await fetch(`https://itunes.apple.com/lookup?id=${encodeURIComponent(key)}&entity=song`);
+    const res = await fetch(`https://itunes.apple.com/lookup?id=${encodeURIComponent(key)}&entity=song`, { signal });
     if (!res.ok) return null;
     const data = await res.json();
     const item = (data.results || []).find((r) => r.kind === 'song' && r.previewUrl);

@@ -1,5 +1,5 @@
 -- ============================================================================
--- SongPulse Cloud Accounts, Cross-Device Sync & PvP Ranked Database Schema
+-- KMuzix Cloud Accounts, Cross-Device Sync & PvP Ranked Database Schema
 -- ============================================================================
 -- Cara pakai (cuma 1 menit!):
 -- 1. Buka dashboard project Supabase kamu -> menu "SQL Editor" -> "New query"
@@ -7,7 +7,7 @@
 -- 3. Masuk ke menu "Authentication" -> "Providers" -> "Email"
 --    -> MATIKAN "Confirm email" supaya login Username + Password langsung instan!
 -- 4. Ambil "Project URL" & "Publishable / anon key" dari "Project Settings -> API"
---    lalu tempel di file js/supabaseConfig.js (atau lewat menu Akun di SongPulse).
+--    lalu tempel di file js/supabaseConfig.js (atau lewat menu Akun di KMuzix).
 -- ============================================================================
 
 -- 1. Tabel Profil Pemain, Ranked ELO & Cloud Save (Stats + Settings + KMode Playlists)

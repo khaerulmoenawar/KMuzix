@@ -8,6 +8,7 @@ import {
   DIFF_MULTIPLIERS,
   calculateRoundScore,
   timeToProgressPct,
+  progressPctToTime,
   stageEndPct,
   normalizeText,
   evaluateGuess,
@@ -94,6 +95,8 @@ const PARTY_COLORS = [
   '#f97316', '#ff6b9d', '#a3e635', '#2dd4bf',
 ];
 
+const MODE_TAB_ORDER = ['unlimited', 'daily', 'archive', 'survival', 'kmode', 'versus'];
+
 const QUICK_MIXES = {
   indo2000s: { region: 'indonesia', era: '2000s', genre: 'all', difficulty: 'all' },
   indoIndie: { region: 'indonesia', era: 'all', genre: 'alternative', difficulty: 'all' },
@@ -112,7 +115,7 @@ const state = {
   accAuthTab: 'login', // 'login' | 'register'
   accRegisterAvatar: '🎧',
 
-  // Unlimited filters
+  // Unlimited filters & session preservation
   filters: { difficulty: 'all', region: 'all', genre: 'all', era: 'all', artist: 'all' },
   activeMix: null,
   customArtist: null,
@@ -121,11 +124,14 @@ const state = {
   unlimitedStreak: 0,
   unlimitedScore: 0,
   displayedScore: 0,
+  scoreAnimRaf: 0,
+  savedUnlimitedRound: null,
 
   // Active challenge link
   challenge: null,
 
   // Current round state
+  roundToken: 0,
   track: null,
   loadedAudio: null,
   stageIndex: 0,
@@ -135,6 +141,9 @@ const state = {
   wonStageIndex: null,
   isAudioLoading: false,
   isFullPreviewPlaying: false,
+  previewPausedAtSec: 0,
+  audioErrorSkipTimer: null,
+  sfxDelayTimer: null,
 
   // Search autocomplete
   selectedTrack: null,
@@ -158,17 +167,19 @@ const state = {
   survivalStreak: 0,
   survivalHistory: [],
   survivalUsedIds: new Set(),
+  survivalNextPreloadedTrack: null,
 
   // Local Pass & Play
   partyPlayers: [
-    { name: 'Player 1', color: PARTY_COLORS[0], score: 0, wins: 0 },
-    { name: 'Player 2', color: PARTY_COLORS[1], score: 0, wins: 0 },
+    { name: '', color: PARTY_COLORS[0], score: 0, wins: 0 },
+    { name: '', color: PARTY_COLORS[1], score: 0, wins: 0 },
   ],
   partyRoundsPerPlayer: 3,
   partyRegion: 'all',
   partyTurnIndex: 0,
   partyTotalTurns: 0,
   partyUsedIds: new Set(),
+  partyNextPreloadedTrack: null,
 
   // Online VS Room Client Tracking
   vsSelectedFormat: 'duel',
@@ -178,7 +189,13 @@ const state = {
   lastOnlineBuzzStage: -1,
   lastSuddenAlertRound: -1,
   onlineEloAppliedForMatch: false,
+  onlineActionPending: false,
+  rankedAutoStarting: false,
+  rankedAutoStartTimer: null,
   buzzCooldownEnd: 0,
+  lastClockText: '',
+  lastRoomClockText: '',
+  lastBuzzHintText: '',
 
   // AI Rival 1v1 Duel State
   aiSelectedKey: 'pro',
@@ -186,6 +203,7 @@ const state = {
   aiRoundIdx: 0,
   aiRoundEndsAt: 0,
   aiRoundStartedAt: 0,
+  aiRoundDurationMs: 30000,
   aiTimerHandle: null,
   aiSuddenTriggered: false,
   aiMeScore: 0,
@@ -213,6 +231,7 @@ const state = {
   kmodeStreak: 0,
   kmodeLives: 3,
   kmodeHistory: [],
+  kmodeStarterBusy: false,
   kmodeDraft: {
     id: null,
     name: '',
@@ -226,6 +245,10 @@ const state = {
     lastSearchQuery: '',
   },
 
+  // UI & Modal Focus Tracking
+  lastModalTrigger: null,
+  prevTabIdx: 0,
+  lastRenderedLang: null,
   nextPreloadedTrack: null,
 };
 
@@ -325,6 +348,7 @@ const dom = {
   hudDailyDots: $('hudDailyDots'),
   hudLives: $('hudLives'),
   hudPartyPlayer: $('hudPartyPlayer'),
+  hudStreakStat: $('hudStreakStat'),
   hudPrimaryLabel: $('hudPrimaryLabel'),
   hudPrimaryVal: $('hudPrimaryVal'),
   hudScoreVal: $('hudScoreVal'),
@@ -360,6 +384,8 @@ const dom = {
 
   guessTrail: $('guessTrail'),
   guessArea: $('guessArea'),
+  searchInputBox: $('searchInputBox'),
+  searchKbdHint: $('searchKbdHint'),
   guessInput: $('guessInput'),
   clearSearchBtn: $('clearSearchBtn'),
   suggestionsList: $('suggestionsList'),
@@ -687,7 +713,7 @@ function showToast(msg, variant = 'default') {
   setTimeout(() => {
     el.style.transition = 'opacity 0.25s, transform 0.25s';
     el.style.opacity = '0';
-    el.style.transform = 'translateY(8px)';
+    el.style.transform = 'translate3d(0, 8px, 0)';
     setTimeout(() => el.remove(), 260);
   }, 2400);
 }
@@ -700,13 +726,48 @@ function escapeHtml(s) {
     .replaceAll('"', '&quot;');
 }
 
+function translateError(err, fallbackKey = 'vsJoinErr') {
+  const code = String(err?.code || err?.message || '').trim();
+  const map = {
+    ROOM_FULL: 'vsRoomFullErr',
+    ROOM_IN_PROGRESS: 'vsRoomInProgressErr',
+    ROOM_NOT_FOUND: 'vsJoinErr',
+    INVALID_CODE: 'vsJoinErr',
+    ERR_ROOM_TIMEOUT: 'errRoomTimeout',
+    ERR_ROOM_CONNECT: 'errRoomConnect',
+    ERR_SIGNAL_TIMEOUT: 'errSignalTimeout',
+    ERR_PEERJS_LOAD: 'errPeerjsLoad',
+    ERR_DEEZER_TIMEOUT: 'errDeezerTimeout',
+    ERR_DEEZER_UNREACHABLE: 'errDeezerUnreachable',
+    QUEUE_CONNECT_FAILED: 'errQueueConnect',
+  };
+  if (map[code]) return t(map[code]);
+  return code || t(fallbackKey);
+}
+
+function triggerPopAnim(el, cls) {
+  if (!el) return;
+  el.classList.remove(cls);
+  void el.offsetWidth;
+  el.classList.add(cls);
+}
+
+function updateStreakTierVisual(streakVal = 0, pop = false) {
+  if (!dom.hudStreakStat) return;
+  const n = Number(streakVal || 0);
+  const tier = n >= 10 ? 'inferno' : n >= 5 ? 'hot' : n >= 3 ? 'warm' : 'none';
+  dom.hudStreakStat.dataset.streakTier = tier;
+  if (pop && n >= 1) triggerPopAnim(dom.hudStreakStat, 'streak-pop');
+}
+
 function getStageLabel(stageIndex) {
   const st = STAGES[stageIndex] || STAGES[0];
   return settings.lang === 'id' ? st.idLabel : st.label;
 }
 
 function getDiffLabel(diff) {
-  const key = 'diff' + diff.charAt(0).toUpperCase() + diff.slice(1);
+  const safe = typeof diff === 'string' && diff ? diff : 'medium';
+  const key = 'diff' + safe.charAt(0).toUpperCase() + safe.slice(1);
   return t(key);
 }
 
@@ -714,6 +775,7 @@ function getActiveStageIndices() {
   if (
     state.mode === 'daily' ||
     state.mode === 'archive' ||
+    state.mode === 'survival' ||
     state.mode === 'online_vs' ||
     state.mode === 'ai_vs' ||
     (state.mode === 'kmode' && state.kmodeStyle !== 'endless')
@@ -771,13 +833,18 @@ function popScoreDelta(delta, isInstant = false) {
   dom.scoreDeltaPop.classList.add('animate');
 }
 
-function animateScoreValue(targetVal) {
-  const start = state.displayedScore;
+function animateScoreValue(targetVal, instant = false) {
+  if (state.scoreAnimRaf) {
+    cancelAnimationFrame(state.scoreAnimRaf);
+    state.scoreAnimRaf = 0;
+  }
   const end = Number(targetVal || 0);
-  if (start === end) {
+  if (instant || state.displayedScore === end) {
+    state.displayedScore = end;
     dom.hudScoreVal.textContent = end.toLocaleString();
     return;
   }
+  const start = state.displayedScore;
   const t0 = performance.now();
   const dur = 420;
   function step(now) {
@@ -785,10 +852,14 @@ function animateScoreValue(targetVal) {
     const eased = 1 - Math.pow(1 - p, 3);
     const val = Math.round(start + (end - start) * eased);
     dom.hudScoreVal.textContent = val.toLocaleString();
-    if (p < 1) requestAnimationFrame(step);
-    else state.displayedScore = end;
+    if (p < 1) {
+      state.scoreAnimRaf = requestAnimationFrame(step);
+    } else {
+      state.scoreAnimRaf = 0;
+      state.displayedScore = end;
+    }
   }
-  requestAnimationFrame(step);
+  state.scoreAnimRaf = requestAnimationFrame(step);
 }
 
 function spawnFloatingReaction({ emoji, fromName = '', fromAvatar = '' }) {
@@ -981,32 +1052,41 @@ function applyPerfTier(tier) {
   sonicOrb?.setQuality(tier);
 }
 
-function applySettingsToDom() {
+function applyVolumeToDom() {
+  audioEngine.setVolume(settings.volume);
+  dom.quickVolumeSlider.value = settings.volume;
+  dom.settingsVolumeSlider.value = settings.volume;
+  dom.settingsVolumeVal.textContent = `${Math.round(settings.volume * 100)}%`;
+  dom.volIconOn.classList.toggle('hidden', settings.volume <= 0.01);
+  dom.volIconOff.classList.toggle('hidden', settings.volume > 0.01);
+}
+
+function applySettingsToDom(forceTranslate = false) {
   dom.html.lang = settings.lang;
   dom.html.dataset.theme = settings.theme;
   dom.html.dataset.style = settings.style;
   dom.html.dataset.spotlight = settings.spotlight;
   dom.html.dataset.layout = settings.layout;
 
+  if (settings.spotlight !== 'real' && dom.spotlightBeam) {
+    dom.spotlightBeam.style.opacity = '';
+    dom.spotlightBeam.style.transform = '';
+  }
+
   applyPerfTier(resolvePerfTier());
 
-  audioEngine.setVolume(settings.volume);
+  applyVolumeToDom();
   audioEngine.setSfxEnabled(settings.sfx);
   audioEngine.setStyle(settings.style);
-
-  dom.quickVolumeSlider.value = settings.volume;
-  dom.settingsVolumeSlider.value = settings.volume;
-  dom.settingsVolumeVal.textContent = `${Math.round(settings.volume * 100)}%`;
-  dom.volIconOn.classList.toggle('hidden', settings.volume <= 0.01);
-  dom.volIconOff.classList.toggle('hidden', settings.volume > 0.01);
 
   dom.sfxToggle.checked = settings.sfx;
   dom.easySearchToggle.checked = settings.easySearch;
   dom.fpsToggle.checked = Boolean(settings.showFps);
   dom.fpsBadge.classList.toggle('hidden', !settings.showFps);
 
-  dom.cueModeToggleBtn.classList.toggle('mode-start', settings.cueMode === 'start');
-  dom.cueModeLabel.textContent = settings.cueMode === 'smart' ? t('smartCue') : t('fromStart');
+  const effectiveCue = state.challenge ? state.challenge.cueMode : settings.cueMode;
+  dom.cueModeToggleBtn.classList.toggle('mode-start', effectiveCue === 'start');
+  dom.cueModeLabel.textContent = effectiveCue === 'smart' ? t('smartCue') : t('fromStart');
 
   syncSegGroup(dom.setCueSeg, 'cue', settings.cueMode);
   syncSegGroup(dom.setSpotlightSeg, 'spotlight', settings.spotlight);
@@ -1016,7 +1096,9 @@ function applySettingsToDom() {
   if (dom.setPerfSeg) syncSegGroup(dom.setPerfSeg, 'perf', settings.perfMode || 'auto');
 
   renderStageToggles();
-  applyTranslations();
+  if (forceTranslate || state.lastRenderedLang !== settings.lang) {
+    applyTranslations();
+  }
 
   requestAnimationFrame(() => {
     waveformRenderer?.resize();
@@ -1034,6 +1116,7 @@ function syncSegGroup(container, dataAttr, activeVal) {
 }
 
 function applyTranslations() {
+  state.lastRenderedLang = settings.lang;
   document.querySelectorAll('[data-i18n]').forEach((el) => {
     el.textContent = t(el.getAttribute('data-i18n'));
   });
@@ -1042,24 +1125,43 @@ function applyTranslations() {
   });
   dom.langBadge.textContent = t('langSwitch');
 
+  const effectiveCue = state.challenge ? state.challenge.cueMode : settings.cueMode;
+  dom.cueModeLabel.textContent = effectiveCue === 'smart' ? t('smartCue') : t('fromStart');
+
   updatePoolCountUI();
   renderTimelineAxis();
   updateStageReadout();
   updateSkipButtonLabel();
+  if (state.roundStatus === 'playing' && !audioEngine.isPlaying) {
+    dom.roundPromptHint.textContent = t('pressPlayPrompt');
+  } else if (audioEngine.isPlaying && audioEngine.playMode === 'clue') {
+    dom.roundPromptHint.textContent = t('listeningStatus');
+  }
+  if (state.roundStatus === 'won' || state.roundStatus === 'lost') {
+    updateFullPreviewUI(state.isFullPreviewPlaying);
+  }
   if (state.mode === 'daily' && !dom.dailyIntroView.classList.contains('hidden')) renderDailyLobby();
   if (state.mode === 'archive' && !dom.archiveView.classList.contains('hidden')) renderArchiveGrid();
-  if (!dom.kmodeView.classList.contains('hidden')) renderKModeHub();
+  if (!dom.kmodeView.classList.contains('hidden')) {
+    const showingSummary = !dom.kmodeSummaryBox.classList.contains('hidden');
+    renderKModeHub(showingSummary);
+  }
   updateAccountHeaderUI();
   updateRankPill();
   if (!dom.versusView.classList.contains('hidden') && state.vsSubTab === 'ranked' && !dom.rankedArenaBox.classList.contains('hidden')) {
     renderRankedArena();
   }
-  if (dom.accountModal && !dom.accountModal.classList.contains('hidden')) {
+  if (dom.accountModal?.classList.contains('is-open')) {
     renderAccountModal();
+  }
+  if (dom.statsModal?.classList.contains('is-open')) {
+    renderStatsModal();
   }
   syncKModeRegionOptions();
   if (state.customArtist) {
-    dom.customArtistBannerText.textContent = t('artistCustomActive', { name: state.customArtist.name });
+    dom.customArtistBannerText.textContent = t('artistCustomActive', {
+      name: `${state.customArtist.name} (${state.customArtist.tracks.length})`,
+    });
   }
   requestAnimationFrame(() => {
     navGlider?.measure();
@@ -1221,14 +1323,21 @@ function startVisualLoop() {
     kmodeStyleGlider?.tick(dtSec);
     kmodeTabGlider?.tick(dtSec);
 
+    const modalOpen = document.body.classList.contains('modal-open');
+
     // Frame-independent exponential audio energy smoothing
     const metrics = audioEngine.getLiveAudioMetrics();
     const targetEnergy = audioEngine.isPlaying ? metrics.energy : 0;
     const smoothFactor = 1 - Math.exp(-14 * dtSec);
     smoothEnergy += (targetEnergy - smoothEnergy) * smoothFactor;
 
-    // Direct GPU-only spotlight pulse on isolated layer (ZERO root DOM style invalidation!)
-    if (dom.spotlightBeam && settings.spotlight === 'real' && Math.abs(smoothEnergy - lastSpotEnergySent) > 0.008) {
+    // Direct GPU-only spotlight pulse on isolated layer (paused while modal covers screen)
+    if (
+      !modalOpen &&
+      dom.spotlightBeam &&
+      settings.spotlight === 'real' &&
+      Math.abs(smoothEnergy - lastSpotEnergySent) > 0.008
+    ) {
       lastSpotEnergySent = smoothEnergy;
       const sx = (1 + smoothEnergy * 0.05).toFixed(3);
       const sy = (1 + smoothEnergy * 0.1).toFixed(3);
@@ -1239,15 +1348,16 @@ function startVisualLoop() {
     const isCluePlaying = audioEngine.isPlaying && audioEngine.playMode === 'clue';
     const targetDur = STAGES[state.stageIndex]?.seconds || 0.1;
     const elapsedSec = isCluePlaying ? audioEngine.getElapsedSec() : 0;
-    const playheadPct = isCluePlaying ? timeToProgressPct(Math.min(elapsedSec, targetDur)) : 0;
+    const cluePosSec = isCluePlaying ? Math.min(targetDur, (audioEngine.playOffsetSec || 0) + elapsedSec) : 0;
+    const playheadPct = isCluePlaying ? timeToProgressPct(cluePosSec) : 0;
     const accentRgb = getActiveAccentRgb();
 
-    const playActive = activeViewName === 'play' && state.roundStatus !== 'won' && state.roundStatus !== 'lost';
+    const playActive = !modalOpen && activeViewName === 'play' && state.roundStatus !== 'won' && state.roundStatus !== 'lost';
     if (playActive) {
       sonicOrb?.render({
         dtSec,
         isPlaying: isCluePlaying,
-        elapsedSec,
+        elapsedSec: cluePosSec,
         targetDur,
         bins: metrics.bins,
         energy: smoothEnergy,
@@ -1268,7 +1378,7 @@ function startVisualLoop() {
     }
 
     if (isCluePlaying) {
-      const nextText = `${elapsedSec.toFixed(2)}s / ${targetDur.toFixed(targetDur < 1 ? 2 : 1)}s`;
+      const nextText = `${cluePosSec.toFixed(2)}s / ${targetDur.toFixed(targetDur < 1 ? 2 : 1)}s`;
       if (nextText !== lastTimerText) {
         lastTimerText = nextText;
         dom.statusTimer.textContent = nextText;
@@ -1276,11 +1386,14 @@ function startVisualLoop() {
     } else if (audioEngine.isPlaying && audioEngine.playMode === 'preview') {
       const totalDur = state.loadedAudio?.duration || 30;
       const pos = Math.min(totalDur, audioEngine.playOffsetSec + audioEngine.getElapsedSec());
-      dom.fpProgressFill.style.width = `${(pos / totalDur) * 100}%`;
+      state.previewPausedAtSec = pos;
+      const ratio = Math.max(0, Math.min(1, pos / totalDur));
+      dom.fpProgressFill.style.transform = `scaleX(${ratio.toFixed(4)})`;
       const pText = `${formatClock(pos)} / ${formatClock(totalDur)}`;
       if (pText !== lastPreviewLabel) {
         lastPreviewLabel = pText;
         dom.fpTimeLabel.textContent = pText;
+        dom.fullPreviewScrub?.setAttribute('aria-valuenow', String(Math.round(pos)));
       }
     } else {
       lastTimerText = '';
@@ -1302,46 +1415,77 @@ function updateLiveVersusClocks() {
     if (rs.phase === 'playing' && rs.roundEndsAt) {
       const sec = Math.max(0, Math.ceil((rs.roundEndsAt - now) / 1000));
       const urgent = sec <= 8;
-      dom.vsClockPill.textContent = `${sec}s`;
-      dom.vsClockPill.classList.toggle('urgent', urgent);
-      dom.vsRoomTimerPill.textContent = `${sec}s`;
-      dom.vsRoomTimerPill.classList.toggle('urgent', urgent);
-
-      if (rs.suddenDeathTriggered) {
-        dom.vsAlertStrip.textContent = t('vsSuddenCountdown', { sec });
-        dom.vsAlertStrip.classList.remove('hidden');
-        dom.vsAlertStrip.classList.add('urgent');
+      const clockTxt = `${sec}s`;
+      if (clockTxt !== state.lastClockText) {
+        state.lastClockText = clockTxt;
+        dom.vsClockPill.textContent = clockTxt;
+        dom.vsClockPill.classList.toggle('urgent', urgent);
+        dom.vsRoomTimerPill.textContent = clockTxt;
+        dom.vsRoomTimerPill.classList.toggle('urgent', urgent);
+        if (rs.suddenDeathTriggered) {
+          dom.vsAlertStrip.textContent = t('vsSuddenCountdown', { sec });
+          dom.vsAlertStrip.classList.remove('hidden');
+          dom.vsAlertStrip.classList.add('urgent');
+        }
       }
-      if (state.buzzCooldownEnd > Date.now()) {
-        const w = ((state.buzzCooldownEnd - Date.now()) / 1000).toFixed(1);
-        dom.submitGuessBtn.disabled = true;
-        dom.roundPromptHint.textContent = t('vsBuzzCooldown', { sec: w });
+      if (state.buzzCooldownEnd > 0) {
+        const remMs = state.buzzCooldownEnd - Date.now();
+        if (remMs > 0) {
+          const w = (remMs / 1000).toFixed(1);
+          const buzzTxt = t('vsBuzzCooldown', { sec: w });
+          if (buzzTxt !== state.lastBuzzHintText) {
+            state.lastBuzzHintText = buzzTxt;
+            dom.submitGuessBtn.disabled = true;
+            dom.roundPromptHint.textContent = buzzTxt;
+          }
+        } else {
+          state.buzzCooldownEnd = 0;
+          state.lastBuzzHintText = '';
+          const readyToGuess =
+            Boolean(state.selectedTrack) || dom.guessInput.value.trim().length >= 2;
+          dom.submitGuessBtn.disabled = !readyToGuess || state.onlineActionPending;
+          dom.roundPromptHint.textContent = audioEngine.isPlaying
+            ? t('listeningStatus')
+            : t('pressPlayPrompt');
+        }
       }
     } else if (rs.phase === 'round_result' && rs.nextRoundAt) {
       const sec = Math.max(0, Math.ceil((rs.nextRoundAt - now) / 1000));
-      dom.vsClockPill.classList.remove('urgent');
-      dom.vsClockPill.textContent = `NEXT ${sec}s`;
-      dom.vsRoomTimerPill.classList.remove('urgent');
-      dom.vsRoomTimerPill.textContent = `NEXT ${sec}s`;
-      if (!onlineRoom.isHost) {
-        dom.nextSongBtnText.textContent = t('vsNextRoundAuto', { sec });
-      } else {
-        dom.nextSongBtnText.textContent = `${t('vsNextRoundNow')} (${sec}s)`;
+      const nextPill = t('nextInSec', { sec });
+      if (nextPill !== state.lastRoomClockText) {
+        state.lastRoomClockText = nextPill;
+        dom.vsClockPill.classList.remove('urgent');
+        dom.vsClockPill.textContent = nextPill;
+        dom.vsRoomTimerPill.classList.remove('urgent');
+        dom.vsRoomTimerPill.textContent = nextPill;
+        if (!onlineRoom.isHost) {
+          dom.nextSongBtnText.textContent = t('vsNextRoundAuto', { sec });
+        } else {
+          dom.nextSongBtnText.textContent = `${t('vsNextRoundNow')} (${sec}s)`;
+        }
       }
     }
   } else if (state.mode === 'ai_vs') {
     if (state.roundStatus === 'playing' && state.aiRoundEndsAt) {
       const sec = Math.max(0, Math.ceil((state.aiRoundEndsAt - Date.now()) / 1000));
-      dom.vsClockPill.textContent = `${sec}s`;
-      dom.vsClockPill.classList.toggle('urgent', sec <= 8);
-      if (state.aiSuddenTriggered) {
-        dom.vsAlertStrip.textContent = t('vsSuddenCountdown', { sec });
-        dom.vsAlertStrip.classList.remove('hidden');
-        dom.vsAlertStrip.classList.add('urgent');
+      const clockTxt = `${sec}s`;
+      if (clockTxt !== state.lastClockText) {
+        state.lastClockText = clockTxt;
+        dom.vsClockPill.textContent = clockTxt;
+        dom.vsClockPill.classList.toggle('urgent', sec <= 8);
+        if (state.aiSuddenTriggered) {
+          dom.vsAlertStrip.textContent = t('vsSuddenCountdown', { sec });
+          dom.vsAlertStrip.classList.remove('hidden');
+          dom.vsAlertStrip.classList.add('urgent');
+        }
       }
     } else if (state.roundStatus === 'won' || state.roundStatus === 'lost') {
-      dom.vsClockPill.classList.remove('urgent');
-      dom.vsClockPill.textContent = `R${state.aiRoundIdx + 1}`;
+      const rTxt = `R${state.aiRoundIdx + 1}`;
+      if (rTxt !== state.lastClockText) {
+        state.lastClockText = rTxt;
+        dom.vsClockPill.classList.remove('urgent');
+        dom.vsClockPill.textContent = rTxt;
+      }
     }
   }
 }
@@ -1368,7 +1512,9 @@ function fisherYatesShuffle(arr) {
 }
 
 function getArtistKey(track) {
-  return normalizeText(track?.artist || '').split(/[,;&/]|feat\.?|ft\.?/i)[0].trim();
+  return normalizeText(track?.artist || '')
+    .split(/\s*[,;&/]\s*|\s+(?:feat\.?|ft\.?|featuring|with|x)\s+/i)[0]
+    .trim();
 }
 
 function smartShuffleTracks(arr) {
@@ -1511,6 +1657,7 @@ function applyQuickMix(mixKey) {
   dom.quickMixRow.querySelectorAll('.mix-chip').forEach((c) => c.classList.toggle('active', c.dataset.mix === mixKey));
 
   state.nextPreloadedTrack = null;
+  state.savedUnlimitedRound = null;
   infinitePool.ensureForFilters(state.filters, 40).then((added) => {
     if (added > 0 && state.mode === 'unlimited' && !dom.emptyPoolCard.classList.contains('hidden')) {
       startUnlimitedRound(false);
@@ -1544,8 +1691,17 @@ function pickNextUnlimitedTrack() {
   return choice;
 }
 
-function pickSurvivalTrack() {
+function pickSurvivalTrack(consumePreload = true) {
+  if (consumePreload && state.survivalNextPreloadedTrack) {
+    const pre = state.survivalNextPreloadedTrack;
+    state.survivalNextPreloadedTrack = null;
+    if (pre.id !== state.track?.id) {
+      state.survivalUsedIds.add(pre.id);
+      return pre;
+    }
+  }
   const all = infinitePool.getAllTracks();
+  if (!all.length) return CATALOG[0] || null;
   const cleared = state.survivalHistory.filter((h) => h.won).length;
   const targetDiff =
     cleared < 2 ? 'easy' : cleared < 5 ? 'medium' : cleared < 8 ? 'hard' : cleared < 11 ? 'expert' : 'impossible';
@@ -1559,12 +1715,20 @@ function pickSurvivalTrack() {
     infinitePool.expandBatches(2, {});
   }
   const recentArt = state.survivalHistory.slice(-6).map((h) => getArtistKey(h)).filter(Boolean);
-  const choice = pickSmartRandomFromPool(pool, [], recentArt, state.track?.id);
-  state.survivalUsedIds.add(choice.id);
+  const choice = pickSmartRandomFromPool(pool, [], recentArt, state.track?.id) || all[0];
+  if (choice && consumePreload) state.survivalUsedIds.add(choice.id);
   return choice;
 }
 
-function pickPartyTrack() {
+function pickPartyTrack(consumePreload = true) {
+  if (consumePreload && state.partyNextPreloadedTrack) {
+    const pre = state.partyNextPreloadedTrack;
+    state.partyNextPreloadedTrack = null;
+    if (pre.id !== state.track?.id) {
+      state.partyUsedIds.add(pre.id);
+      return pre;
+    }
+  }
   const prevArtist = state.track ? [getArtistKey(state.track)] : [];
   if (typeof state.partyRegion === 'string' && state.partyRegion.startsWith('kmode:')) {
     const pl = kmodeLibrary.getById(state.partyRegion.slice(6));
@@ -1574,8 +1738,8 @@ function pickPartyTrack() {
         state.partyUsedIds.clear();
         pool = pl.tracks;
       }
-      const choice = pickSmartRandomFromPool(pool, [], prevArtist, state.track?.id);
-      state.partyUsedIds.add(choice.id);
+      const choice = pickSmartRandomFromPool(pool, [], prevArtist, state.track?.id) || pl.tracks[0];
+      if (choice && consumePreload) state.partyUsedIds.add(choice.id);
       return choice;
     }
   }
@@ -1589,11 +1753,12 @@ function pickPartyTrack() {
     state.partyUsedIds.clear();
     pool = all.filter((s) => state.partyRegion === 'all' || s.region === state.partyRegion);
   }
+  if (!pool.length) pool = all;
   if (pool.length < 25) {
     infinitePool.ensureForFilters({ region: state.partyRegion }, 40);
   }
-  const choice = pickSmartRandomFromPool(pool, [], prevArtist, state.track?.id);
-  state.partyUsedIds.add(choice.id);
+  const choice = pickSmartRandomFromPool(pool, [], prevArtist, state.track?.id) || all[0] || CATALOG[0] || null;
+  if (choice && consumePreload) state.partyUsedIds.add(choice.id);
   return choice;
 }
 
@@ -1601,341 +1766,27 @@ function pickPartyTrack() {
 // Core Round Lifecycle (Shared across Solo, Daily, Survival, Local & Online VS)
 // ============================================================================
 
-function beginRound(track, { autoPlay = false, resetAttempts = true } = {}) {
-  audioEngine.stop();
-  state.isFullPreviewPlaying = false;
-  state.track = track;
-  state.loadedAudio = null;
-  if (resetAttempts) state.attempts = [];
-  state.roundStatus = 'playing';
-  state.roundScore = 0;
-  state.wonStageIndex = null;
-  state.selectedTrack = null;
-  state.suggestions = [];
-  state.highlightedIdx = -1;
-  state.buzzCooldownEnd = 0;
-
-  const activeStages = getActiveStageIndices();
-  state.stageIndex = activeStages[0] ?? 0;
-
-  const isVs = state.mode === 'online_vs' || state.mode === 'ai_vs';
-
-  setSpotlightTint('250, 45, 85');
-  setArtworkWash('250, 45, 85', 0);
-  dom.gameConsole.classList.remove('win-flash', 'instant-flash', 'shake');
-  dom.stageHeadline.classList.toggle('hidden', isVs);
-  dom.statusReadout.classList.remove('hidden');
-  dom.timelineWrap.classList.remove('hidden');
-  dom.playDiscBtn.classList.remove('hidden', 'is-playing');
-  dom.radialCanvas.classList.remove('revealed-dim');
-  dom.revealArtworkWrap.classList.add('hidden');
-  dom.revealArtworkWrap.classList.remove('show-vinyl', 'spinning');
-  dom.guessArea.classList.remove('hidden');
-  dom.guessTrail.classList.remove('hidden');
-  dom.revealArea.classList.add('hidden');
-  dom.playbackStrip.classList.remove('hidden');
-  dom.vsWaitingBanner.classList.add('hidden');
-  dom.vsAlertStrip.classList.add('hidden');
-  dom.vsRoundStandings.classList.add('hidden');
-  dom.vsReactionBar.classList.toggle('hidden', !isVs);
-  dom.hudLeaveVsBtn.classList.toggle('hidden', !isVs);
-  dom.revealSecondaryActions.classList.toggle('hidden', isVs);
-
-  if (resetAttempts) dom.guessTrail.innerHTML = '';
-  dom.revealAttemptsBar.innerHTML = '';
-  dom.guessInput.value = '';
-  dom.clearSearchBtn.classList.add('hidden');
-  dom.submitGuessBtn.disabled = true;
-  hideSuggestions();
-
-  applyWaveformPeaks(audioEngine.syntheticPeaks(track.id || 1, 72));
-  updateHud();
-  renderTimelineAxis();
-  updateTimelineMask(0);
-  updateStageReadout();
-  updateSkipButtonLabel();
-  setPlayButtonVisual('idle');
-
-  audioEngine
-    .loadTrack(track)
-    .then((loaded) => {
-      if (state.track?.id !== track.id) return;
-      state.loadedAudio = loaded;
-      const peaks = settings.cueMode === 'smart' ? loaded.peaks15Smart : loaded.peaks15Start;
-      applyWaveformPeaks(peaks);
-      updateTimelineMask(0);
-    })
-    .catch(() => {});
-
-  queueNextPreload();
-  if (autoPlay) playCurrentClue();
-}
-
-function queueNextPreload() {
-  if (state.mode === 'daily' || state.mode === 'archive') {
-    const nextT = state.dailyTracks[state.dailyRoundIdx + 1];
-    if (nextT) audioEngine.preloadTrack(nextT);
-  } else if (state.mode === 'ai_vs') {
-    const nextT = state.aiTracks[state.aiRoundIdx + 1];
-    if (nextT) audioEngine.preloadTrack(nextT);
-  } else if (state.mode === 'kmode' && state.kmodeActivePlaylist) {
-    if (state.kmodeStyle === 'fullrun') {
-      const nextT = state.kmodeQueue[state.kmodeIndex + 1];
-      if (nextT) audioEngine.preloadTrack(nextT);
-    } else {
-      const candidate = pickSmartRandomFromPool(
-        state.kmodeActivePlaylist.tracks,
-        state.kmodeRecentIds,
-        state.kmodeRecentArtists,
-        state.track?.id
-      );
-      state.kmodeNextPreloadedTrack = candidate || null;
-      if (candidate) audioEngine.preloadTrack(candidate);
-    }
-  } else if (state.mode === 'unlimited' && !state.challenge) {
-    const pool = getFilteredPool();
-    if (pool.length > 1) {
-      const candidate = pickSmartRandomFromPool(pool, state.recentIds, state.recentArtists, state.track?.id);
-      state.nextPreloadedTrack = candidate || null;
-      if (candidate) audioEngine.preloadTrack(candidate);
-    }
-  }
-}
-
-function setPlayButtonVisual(mode) {
-  dom.playIconSvg.classList.toggle('hidden', mode !== 'idle');
-  dom.stopIconSvg.classList.toggle('hidden', mode !== 'playing');
-  dom.discSpinner.classList.toggle('hidden', mode !== 'loading');
-  dom.playDiscBtn.classList.toggle('is-playing', mode === 'playing');
-}
-
-function updateStageReadout() {
-  const st = STAGES[state.stageIndex] || STAGES[0];
-  const label = getStageLabel(state.stageIndex);
-  dom.discDurationTag.textContent = label;
-  dom.statusStageBadge.textContent = label;
-  if (!audioEngine.isPlaying) {
-    dom.statusTimer.textContent = `0.00s / ${st.seconds.toFixed(st.seconds < 1 ? 2 : 1)}s`;
-  }
-}
-
-function updateSkipButtonLabel() {
-  if (state.mode === 'online_vs' && onlineRoom.state?.config?.ruleset === 'buzz') {
-    dom.skipBtn.disabled = true;
-    dom.skipBtnText.textContent = t('vsBuzzSyncedHint', { stage: getStageLabel(state.stageIndex) });
-    return;
-  }
-  dom.skipBtn.disabled = false;
-  const nextIdx = getNextStageIndex(state.stageIndex);
-  dom.skipBtnText.textContent = nextIdx !== null ? t('skipBtn', { next: getStageLabel(nextIdx) }) : t('giveUpBtn');
-}
-
-async function playCurrentClue() {
-  if (!state.track || state.roundStatus !== 'playing') return;
-
-  if (audioEngine.isPlaying && audioEngine.playMode === 'clue') {
-    audioEngine.stop();
-    setPlayButtonVisual('idle');
-    updateStageReadout();
-    updateTimelineMask(0);
-    return;
-  }
-
-  const st = STAGES[state.stageIndex];
-  const cueMode = state.challenge ? state.challenge.cueMode : settings.cueMode;
-
-  triggerShockwave();
-  haptic(12);
-  state.isAudioLoading = true;
-  setPlayButtonVisual('loading');
-  dom.roundPromptHint.textContent = t('loadingAudio');
-
-  try {
-    const loaded = await audioEngine.playSlice(state.track, {
-      durationSec: st.seconds,
-      cueMode,
-      mode: 'clue',
-      onEnded: () => {
-        if (state.roundStatus === 'playing') {
-          setPlayButtonVisual('idle');
-          dom.roundPromptHint.textContent = t('pressPlayPrompt');
-          updateStageReadout();
-          updateTimelineMask(0);
-        }
-      },
-    });
-    state.loadedAudio = loaded;
-    const peaks = cueMode === 'smart' ? loaded.peaks15Smart : loaded.peaks15Start;
-    applyWaveformPeaks(peaks);
-    state.isAudioLoading = false;
-    setPlayButtonVisual('playing');
-    dom.roundPromptHint.textContent = t('listeningStatus');
-  } catch {
-    state.isAudioLoading = false;
-    setPlayButtonVisual('idle');
-    showToast(t('audioError'), 'warn');
-    if (state.mode === 'unlimited' && !state.challenge) {
-      setTimeout(() => startUnlimitedRound(false), 600);
-    } else if (state.mode === 'kmode') {
-      setTimeout(() => advanceKModeTrack(), 600);
-    }
-  }
-}
-
-async function toggleFullPreview(seekSec = null) {
-  if (!state.track) return;
-  if (seekSec === null && audioEngine.isPlaying && audioEngine.playMode === 'preview') {
-    audioEngine.stop();
-    state.isFullPreviewPlaying = false;
-    updateFullPreviewUI(false);
-    return;
-  }
-  try {
-    const loaded = await audioEngine.playSlice(state.track, {
-      durationSec: 30,
-      mode: 'preview',
-      startAtSec: seekSec !== null ? seekSec : 0,
-      onEnded: () => {
-        state.isFullPreviewPlaying = false;
-        updateFullPreviewUI(false);
-        dom.fpProgressFill.style.width = '0%';
-      },
-    });
-    state.loadedAudio = loaded;
-    state.isFullPreviewPlaying = true;
-    updateFullPreviewUI(true);
-  } catch {}
-}
-
-function updateFullPreviewUI(playing) {
-  dom.fpPlaySvg.classList.toggle('hidden', playing);
-  dom.fpPauseSvg.classList.toggle('hidden', !playing);
-  dom.fullPreviewLabel.textContent = playing ? t('pausePreview') : t('playFullPreview');
-  dom.revealArtworkWrap.classList.toggle('spinning', playing);
-}
-
-// ============================================================================
-// Guessing, Skipping & Reveal Flow
-// ============================================================================
-
-function handleSkip() {
-  if (state.roundStatus !== 'playing') return;
-
-  // Online Versus delegates skip to Host Authority
-  if (state.mode === 'online_vs') {
-    if (onlineRoom.state?.config?.ruleset === 'buzz') return;
-    audioEngine.stop();
-    setPlayButtonVisual('idle');
-    onlineRoom.requestSkip();
-    return;
-  }
-
-  audioEngine.stop();
-  setPlayButtonVisual('idle');
-
-  const nextIdx = getNextStageIndex(state.stageIndex);
-  appendAttemptRow({ stageIndex: state.stageIndex, type: 'skipped', text: t('skippedTag') });
-
-  if (nextIdx === null) {
-    audioEngine.playSfx('lose');
-    if (state.mode === 'ai_vs') handleAiPlayerFinished(false);
-    else finishRound(false);
-    return;
-  }
-
-  audioEngine.playSfx('skip');
-  state.stageIndex = nextIdx;
-  if (state.mode === 'ai_vs') renderAiDuelBar();
-  renderTimelineAxis();
-  updateTimelineMask(0);
-  updateStageReadout();
-  updateSkipButtonLabel();
-  playCurrentClue();
-}
-
-function handleSubmitGuess() {
-  if (state.roundStatus !== 'playing' || !state.track) return;
-  const rawInput = dom.guessInput.value.trim();
-  if (!rawInput && !state.selectedTrack) return;
-
-  const candidate = state.selectedTrack || { id: null, title: rawInput, artist: '' };
-
-  // Online Versus delegates guess validation to Host Authority (zero spoilers!)
-  if (state.mode === 'online_vs') {
-    if (state.buzzCooldownEnd > Date.now()) return;
-    onlineRoom.notifyTyping(false);
-    onlineRoom.submitGuess(candidate);
-    dom.guessInput.value = '';
-    dom.clearSearchBtn.classList.add('hidden');
-    state.selectedTrack = null;
-    dom.submitGuessBtn.disabled = true;
-    hideSuggestions();
-    return;
-  }
-
-  const verdict = evaluateGuess(candidate, state.track, settings.easySearch);
-  audioEngine.stop();
-  setPlayButtonVisual('idle');
-
-  if (verdict.status === 'correct') {
-    appendAttemptRow({
+function saveDailyInProgress() {
+  if (state.mode !== 'daily' || state.roundStatus !== 'playing') return;
+  const existing = loadDailyRecord(state.dailyDateKey) || {
+    dateKey: state.dailyDateKey,
+    completed: false,
+    results: state.dailyResults,
+    totalScore: state.dailyResults.reduce((a, b) => a + b.score, 0),
+    savedToBoard: false,
+  };
+  saveDailyRecord(state.dailyDateKey, {
+    ...existing,
+    results: state.dailyResults,
+    inProgress: {
+      roundIdx: state.dailyRoundIdx,
       stageIndex: state.stageIndex,
-      type: 'correct',
-      text: state.track.title,
-      artist: state.track.artist,
-    });
-    haptic([18, 45, 25]);
-    audioEngine.playSfx(state.stageIndex === 0 ? 'instant' : 'win');
-    if (state.mode === 'ai_vs') handleAiPlayerFinished(true);
-    else finishRound(true);
-    return;
-  }
-
-  const isWarm = verdict.status === 'warm-artist';
-  appendAttemptRow({
-    stageIndex: state.stageIndex,
-    type: isWarm ? 'warm-artist' : 'wrong',
-    text: candidate.title,
-    artist: candidate.artist,
+      attempts: state.attempts.slice(0, 6),
+    },
   });
-
-  dom.guessInput.value = '';
-  dom.clearSearchBtn.classList.add('hidden');
-  state.selectedTrack = null;
-  dom.submitGuessBtn.disabled = true;
-  hideSuggestions();
-
-  haptic(35);
-  dom.gameConsole.classList.remove('shake');
-  void dom.gameConsole.offsetWidth;
-  dom.gameConsole.classList.add('shake');
-
-  if (isWarm) {
-    audioEngine.playSfx('warm');
-    showToast(t('warmArtistHint', { artist: verdict.artist }), 'warn');
-  } else {
-    audioEngine.playSfx('wrong');
-  }
-
-  const nextIdx = getNextStageIndex(state.stageIndex);
-  if (nextIdx === null) {
-    audioEngine.playSfx('lose');
-    if (state.mode === 'ai_vs') handleAiPlayerFinished(false);
-    else finishRound(false);
-    return;
-  }
-
-  state.stageIndex = nextIdx;
-  if (state.mode === 'ai_vs') renderAiDuelBar();
-  renderTimelineAxis();
-  updateTimelineMask(0);
-  updateStageReadout();
-  updateSkipButtonLabel();
-  playCurrentClue();
 }
 
-function appendAttemptRow({ stageIndex, type, text, artist = '' }) {
-  state.attempts.push({ stageIndex, type, text, artist });
+function renderAttemptRowDom({ stageIndex, type, text, artist = '' }) {
   const row = document.createElement('div');
   row.className = `guess-row ${type}`;
   const iconSymbol = type === 'correct' ? '✓' : type === 'warm-artist' ? '~' : type === 'wrong' ? '✕' : '→';
@@ -1969,6 +1820,461 @@ function appendAttemptRow({ stageIndex, type, text, artist = '' }) {
 
   row.append(main, stageTag);
   dom.guessTrail.appendChild(row);
+  dom.guessTrail.scrollTop = dom.guessTrail.scrollHeight;
+}
+
+function beginRound(track, { autoPlay = false, resetAttempts = true, restoreStageIndex = null } = {}) {
+  if (!track) return;
+  audioEngine.stop();
+  clearTimeout(state.audioErrorSkipTimer);
+  clearTimeout(state.sfxDelayTimer);
+  clearTimeout(state.searchTimer);
+  if (state.searchAbort) {
+    state.searchAbort.abort();
+    state.searchAbort = null;
+  }
+
+  state.roundToken += 1;
+  const myToken = state.roundToken;
+  state.isFullPreviewPlaying = false;
+  state.previewPausedAtSec = 0;
+  state.isAudioLoading = false;
+  state.onlineActionPending = false;
+  state.lastClockText = '';
+  state.lastRoomClockText = '';
+  state.lastBuzzHintText = '';
+  state.track = track;
+  state.loadedAudio = null;
+  if (resetAttempts) state.attempts = [];
+  state.roundStatus = 'playing';
+  state.roundScore = 0;
+  state.wonStageIndex = null;
+  state.selectedTrack = null;
+  state.suggestions = [];
+  state.highlightedIdx = -1;
+  state.buzzCooldownEnd = 0;
+
+  const activeStages = getActiveStageIndices();
+  state.stageIndex =
+    typeof restoreStageIndex === 'number' && restoreStageIndex >= 0 && restoreStageIndex < STAGES.length
+      ? restoreStageIndex
+      : activeStages[0] ?? 0;
+
+  const isVs = state.mode === 'online_vs' || state.mode === 'ai_vs';
+  const effectiveCueMode = state.challenge ? state.challenge.cueMode : settings.cueMode;
+
+  setSpotlightTint('250, 45, 85');
+  setArtworkWash('250, 45, 85', 0);
+  dom.gameConsole.classList.remove('win-flash', 'instant-flash', 'shake', 'has-artwork-tint');
+  dom.searchInputBox?.classList.remove('has-value', 'shake-error');
+  dom.submitGuessBtn.classList.remove('ready-pop');
+  dom.stageHeadline.classList.toggle('hidden', isVs);
+  dom.statusReadout.classList.remove('hidden');
+  dom.timelineWrap.classList.remove('hidden');
+  dom.playDiscBtn.classList.remove('hidden', 'is-playing');
+  dom.radialCanvas.classList.remove('revealed-dim');
+  dom.revealArtworkWrap.classList.add('hidden');
+  dom.revealArtworkWrap.classList.remove('show-vinyl', 'spinning');
+  dom.guessArea.classList.remove('hidden');
+  dom.guessTrail.classList.remove('hidden');
+  dom.revealArea.classList.add('hidden');
+  dom.playbackStrip.classList.remove('hidden');
+  dom.vsWaitingBanner.classList.add('hidden');
+  dom.vsAlertStrip.classList.add('hidden');
+  dom.vsRoundStandings.classList.add('hidden');
+  dom.vsReactionBar.classList.toggle('hidden', !isVs);
+  dom.hudLeaveVsBtn.classList.toggle('hidden', !isVs);
+  dom.revealSecondaryActions.classList.toggle('hidden', isVs);
+
+  // Sync cue toggle visual & lock during Friend Challenge
+  dom.cueModeToggleBtn.disabled = Boolean(state.challenge);
+  dom.cueModeToggleBtn.classList.toggle('mode-start', effectiveCueMode === 'start');
+  dom.cueModeLabel.textContent = effectiveCueMode === 'smart' ? t('smartCue') : t('fromStart');
+
+  dom.guessTrail.innerHTML = '';
+  if (!resetAttempts && state.attempts.length) {
+    state.attempts.forEach((att) => renderAttemptRowDom(att));
+  }
+  dom.revealAttemptsBar.innerHTML = '';
+  dom.guessInput.value = '';
+  dom.searchInputBox?.classList.remove('has-value');
+  dom.clearSearchBtn.classList.add('hidden');
+  dom.submitGuessBtn.disabled = true;
+  if (state.searchTimer) clearTimeout(state.searchTimer);
+  if (state.searchAbort) state.searchAbort.abort();
+  state.suggestions = [];
+  dom.roundPromptHint.textContent = t('pressPlayPrompt');
+  dom.fpProgressFill.style.transform = 'scaleX(0)';
+  hideSuggestions();
+
+  applyWaveformPeaks(audioEngine.syntheticPeaks(track.id || 1, 72));
+  updateHud();
+  renderTimelineAxis();
+  updateTimelineMask(0);
+  updateStageReadout();
+  updateSkipButtonLabel();
+  setPlayButtonVisual('idle');
+
+  audioEngine
+    .loadTrack(track)
+    .then((loaded) => {
+      if (myToken !== state.roundToken || state.track?.id !== track.id) return;
+      state.loadedAudio = loaded;
+      const peaks = effectiveCueMode === 'smart' ? loaded.peaks15Smart : loaded.peaks15Start;
+      applyWaveformPeaks(peaks);
+      updateTimelineMask(0);
+    })
+    .catch(() => {});
+
+  queueNextPreload();
+  if (autoPlay) playCurrentClue({ forcePlay: true });
+}
+
+function queueNextPreload() {
+  if (state.mode === 'daily' || state.mode === 'archive') {
+    const nextT = state.dailyTracks[state.dailyRoundIdx + 1];
+    if (nextT) audioEngine.preloadTrack(nextT);
+  } else if (state.mode === 'ai_vs') {
+    const nextT = state.aiTracks[state.aiRoundIdx + 1];
+    if (nextT) audioEngine.preloadTrack(nextT);
+  } else if (state.mode === 'survival') {
+    const candidate = pickSurvivalTrack(false);
+    state.survivalNextPreloadedTrack = candidate || null;
+    if (candidate) audioEngine.preloadTrack(candidate);
+  } else if (state.mode === 'party') {
+    const candidate = pickPartyTrack(false);
+    state.partyNextPreloadedTrack = candidate || null;
+    if (candidate) audioEngine.preloadTrack(candidate);
+  } else if (state.mode === 'kmode' && state.kmodeActivePlaylist) {
+    if (state.kmodeStyle === 'fullrun') {
+      const nextT = state.kmodeQueue[state.kmodeIndex + 1];
+      if (nextT) audioEngine.preloadTrack(nextT);
+    } else {
+      const candidate = pickSmartRandomFromPool(
+        state.kmodeActivePlaylist.tracks,
+        state.kmodeRecentIds,
+        state.kmodeRecentArtists,
+        state.track?.id
+      );
+      state.kmodeNextPreloadedTrack = candidate || null;
+      if (candidate) audioEngine.preloadTrack(candidate);
+    }
+  } else if (state.mode === 'unlimited' && !state.challenge) {
+    const pool = getFilteredPool();
+    if (pool.length > 1) {
+      const candidate = pickSmartRandomFromPool(pool, state.recentIds, state.recentArtists, state.track?.id);
+      state.nextPreloadedTrack = candidate || null;
+      if (candidate) audioEngine.preloadTrack(candidate);
+    }
+  }
+}
+
+function setPlayButtonVisual(mode) {
+  dom.playIconSvg.classList.toggle('hidden', mode !== 'idle');
+  dom.stopIconSvg.classList.toggle('hidden', mode !== 'playing');
+  dom.discSpinner.classList.toggle('hidden', mode !== 'loading');
+  dom.playDiscBtn.classList.toggle('is-playing', mode === 'playing');
+}
+
+function updateStageReadout(pop = false) {
+  const st = STAGES[state.stageIndex] || STAGES[0];
+  const label = getStageLabel(state.stageIndex);
+  dom.discDurationTag.textContent = label;
+  dom.statusStageBadge.textContent = label;
+  if (pop) {
+    triggerPopAnim(dom.discDurationTag, 'stage-pop');
+    triggerPopAnim(dom.statusStageBadge, 'stage-pop');
+  }
+  if (!audioEngine.isPlaying) {
+    dom.statusTimer.textContent = `0.00s / ${st.seconds.toFixed(st.seconds < 1 ? 2 : 1)}s`;
+  }
+}
+
+function updateSkipButtonLabel() {
+  if (state.mode === 'online_vs' && onlineRoom.state?.config?.ruleset === 'buzz') {
+    dom.skipBtn.disabled = true;
+    dom.skipBtnText.textContent = t('vsBuzzSyncedHint', { stage: getStageLabel(state.stageIndex) });
+    return;
+  }
+  dom.skipBtn.disabled = state.onlineActionPending;
+  const nextIdx = getNextStageIndex(state.stageIndex);
+  dom.skipBtnText.textContent = nextIdx !== null ? t('skipBtn', { next: getStageLabel(nextIdx) }) : t('giveUpBtn');
+}
+
+async function playCurrentClue({ forcePlay = false, relativeOffsetSec = 0 } = {}) {
+  if (!state.track || state.roundStatus !== 'playing') return;
+
+  if (!forcePlay && audioEngine.isPlaying && audioEngine.playMode === 'clue') {
+    audioEngine.stop();
+    setPlayButtonVisual('idle');
+    dom.roundPromptHint.textContent = t('pressPlayPrompt');
+    updateStageReadout();
+    updateTimelineMask(0);
+    return;
+  }
+
+  const st = STAGES[state.stageIndex] || STAGES[0];
+  const cueMode = state.challenge ? state.challenge.cueMode : settings.cueMode;
+  const myToken = state.roundToken;
+  const alreadyCached = audioEngine.isTrackCached(state.track);
+
+  triggerShockwave();
+  haptic(12);
+  state.isAudioLoading = !alreadyCached;
+  if (!alreadyCached) {
+    setPlayButtonVisual('loading');
+    dom.roundPromptHint.textContent = t('loadingAudio');
+  } else {
+    setPlayButtonVisual('playing');
+    dom.roundPromptHint.textContent = t('listeningStatus');
+  }
+
+  try {
+    const loaded = await audioEngine.playSlice(state.track, {
+      durationSec: st.seconds,
+      cueMode,
+      mode: 'clue',
+      relativeOffsetSec,
+      onEnded: () => {
+        if (myToken === state.roundToken && state.roundStatus === 'playing') {
+          setPlayButtonVisual('idle');
+          dom.roundPromptHint.textContent = t('pressPlayPrompt');
+          updateStageReadout();
+          updateTimelineMask(0);
+        }
+      },
+    });
+    if (!loaded || myToken !== state.roundToken || state.roundStatus !== 'playing') return;
+    state.loadedAudio = loaded;
+    const peaks = cueMode === 'smart' ? loaded.peaks15Smart : loaded.peaks15Start;
+    applyWaveformPeaks(peaks);
+    state.isAudioLoading = false;
+    setPlayButtonVisual('playing');
+    dom.roundPromptHint.textContent = t('listeningStatus');
+  } catch (err) {
+    if (myToken !== state.roundToken) return;
+    state.isAudioLoading = false;
+    setPlayButtonVisual('idle');
+    dom.roundPromptHint.textContent = t('pressPlayPrompt');
+    if (err?.code === 'AUTOPLAY_BLOCKED') {
+      return;
+    }
+    const canAutoSkip =
+      (state.mode === 'unlimited' && !state.challenge) ||
+      (state.mode === 'kmode' && state.kmodeStyle === 'endless');
+    if (canAutoSkip) {
+      showToast(t('audioError'), 'warn');
+      clearTimeout(state.audioErrorSkipTimer);
+      state.audioErrorSkipTimer = setTimeout(() => {
+        if (myToken !== state.roundToken) return;
+        if (state.mode === 'unlimited' && !state.challenge) startUnlimitedRound(false);
+        else if (state.mode === 'kmode' && state.kmodeStyle === 'endless') advanceKModeTrack();
+      }, 650);
+    } else {
+      showToast(t('audioErrorRetry'), 'warn');
+    }
+  }
+}
+
+async function toggleFullPreview(seekSec = null) {
+  if (!state.track) return;
+  const totalDur = state.loadedAudio?.duration || 30;
+  if (seekSec === null && audioEngine.isPlaying && audioEngine.playMode === 'preview') {
+    state.previewPausedAtSec = Math.min(totalDur, audioEngine.playOffsetSec + audioEngine.getElapsedSec());
+    audioEngine.stop();
+    state.isFullPreviewPlaying = false;
+    updateFullPreviewUI(false);
+    return;
+  }
+
+  const startSec =
+    seekSec !== null
+      ? Math.max(0, Math.min(totalDur - 0.1, seekSec))
+      : state.previewPausedAtSec > 0 && state.previewPausedAtSec < totalDur - 0.35
+      ? state.previewPausedAtSec
+      : 0;
+  const myToken = state.roundToken;
+
+  try {
+    const loaded = await audioEngine.playSlice(state.track, {
+      durationSec: Math.max(0.2, totalDur - startSec),
+      mode: 'preview',
+      startAtSec: startSec,
+      onEnded: () => {
+        if (myToken !== state.roundToken) return;
+        state.isFullPreviewPlaying = false;
+        state.previewPausedAtSec = 0;
+        updateFullPreviewUI(false);
+        dom.fpProgressFill.style.transform = 'scaleX(0)';
+        dom.fpTimeLabel.textContent = `0:00 / ${formatClock(totalDur)}`;
+        dom.fullPreviewScrub?.setAttribute('aria-valuenow', '0');
+      },
+    });
+    if (!loaded || myToken !== state.roundToken) return;
+    state.loadedAudio = loaded;
+    state.isFullPreviewPlaying = true;
+    updateFullPreviewUI(true);
+  } catch {}
+}
+
+function updateFullPreviewUI(playing) {
+  dom.fpPlaySvg.classList.toggle('hidden', playing);
+  dom.fpPauseSvg.classList.toggle('hidden', !playing);
+  dom.fullPreviewLabel.textContent = playing ? t('pausePreview') : t('playFullPreview');
+  dom.revealArtworkWrap.classList.toggle('spinning', playing);
+}
+
+// ============================================================================
+// Guessing, Skipping & Reveal Flow
+// ============================================================================
+
+function handleSkip() {
+  if (state.roundStatus !== 'playing') return;
+
+  // Online Versus delegates skip to Host Authority
+  if (state.mode === 'online_vs') {
+    if (onlineRoom.state?.config?.ruleset === 'buzz' || state.onlineActionPending) return;
+    state.onlineActionPending = true;
+    dom.skipBtn.disabled = true;
+    audioEngine.stop();
+    setPlayButtonVisual('idle');
+    onlineRoom.requestSkip();
+    return;
+  }
+
+  audioEngine.stop();
+  setPlayButtonVisual('idle');
+
+  const nextIdx = getNextStageIndex(state.stageIndex);
+  appendAttemptRow({ stageIndex: state.stageIndex, type: 'skipped', text: t('skippedTag') });
+
+  if (nextIdx === null) {
+    audioEngine.playSfx('lose');
+    if (state.mode === 'ai_vs') handleAiPlayerFinished(false);
+    else finishRound(false);
+    return;
+  }
+
+  audioEngine.playSfx('skip');
+  state.stageIndex = nextIdx;
+  saveDailyInProgress();
+  if (state.mode === 'ai_vs') renderAiDuelBar();
+  renderTimelineAxis();
+  updateTimelineMask(0);
+  updateStageReadout(true);
+  updateSkipButtonLabel();
+  const myToken = state.roundToken;
+  clearTimeout(state.sfxDelayTimer);
+  state.sfxDelayTimer = setTimeout(() => {
+    if (myToken === state.roundToken && state.roundStatus === 'playing') {
+      playCurrentClue({ forcePlay: true });
+    }
+  }, 110);
+}
+
+function handleSubmitGuess() {
+  if (state.roundStatus !== 'playing' || !state.track) return;
+  const rawInput = dom.guessInput.value.trim();
+  if (!rawInput && !state.selectedTrack) return;
+
+  const candidate = state.selectedTrack || { id: null, title: rawInput, artist: '' };
+
+  // Online Versus delegates guess validation to Host Authority (zero spoilers!)
+  if (state.mode === 'online_vs') {
+    if (state.buzzCooldownEnd > Date.now() || state.onlineActionPending) return;
+    state.onlineActionPending = true;
+    onlineRoom.notifyTyping(false);
+    onlineRoom.submitGuess(candidate);
+    dom.guessInput.value = '';
+    dom.searchInputBox?.classList.remove('has-value');
+    dom.clearSearchBtn.classList.add('hidden');
+    state.selectedTrack = null;
+    dom.submitGuessBtn.disabled = true;
+    dom.skipBtn.disabled = true;
+    hideSuggestions();
+    return;
+  }
+
+  const verdict = evaluateGuess(candidate, state.track, settings.easySearch);
+  audioEngine.stop();
+  setPlayButtonVisual('idle');
+
+  if (verdict.status === 'correct') {
+    appendAttemptRow({
+      stageIndex: state.stageIndex,
+      type: 'correct',
+      text: state.track.title,
+      artist: state.track.artist,
+    });
+    haptic([18, 45, 25]);
+    const streakPitch =
+      state.mode === 'survival'
+        ? state.survivalStreak + 1
+        : state.mode === 'kmode'
+        ? state.kmodeStreak + 1
+        : state.mode === 'unlimited'
+        ? state.unlimitedStreak + 1
+        : 0;
+    audioEngine.playSfx(state.stageIndex === 0 ? 'instant' : 'win', streakPitch);
+    if (state.mode === 'ai_vs') handleAiPlayerFinished(true);
+    else finishRound(true);
+    return;
+  }
+
+  const isWarm = verdict.status === 'warm-artist';
+  appendAttemptRow({
+    stageIndex: state.stageIndex,
+    type: isWarm ? 'warm-artist' : 'wrong',
+    text: candidate.title,
+    artist: candidate.artist,
+  });
+
+  dom.guessInput.value = '';
+  dom.searchInputBox?.classList.remove('has-value');
+  dom.clearSearchBtn.classList.add('hidden');
+  state.selectedTrack = null;
+  dom.submitGuessBtn.disabled = true;
+  hideSuggestions();
+
+  haptic(35);
+  triggerPopAnim(dom.gameConsole, 'shake');
+  if (!isWarm) triggerPopAnim(dom.searchInputBox, 'shake-error');
+
+  if (isWarm) {
+    audioEngine.playSfx('warm');
+    showToast(t('warmArtistHint', { artist: verdict.artist }), 'warn');
+  } else {
+    audioEngine.playSfx('wrong');
+  }
+
+  const nextIdx = getNextStageIndex(state.stageIndex);
+  if (nextIdx === null) {
+    audioEngine.playSfx('lose');
+    if (state.mode === 'ai_vs') handleAiPlayerFinished(false);
+    else finishRound(false);
+    return;
+  }
+
+  state.stageIndex = nextIdx;
+  saveDailyInProgress();
+  if (state.mode === 'ai_vs') renderAiDuelBar();
+  renderTimelineAxis();
+  updateTimelineMask(0);
+  updateStageReadout(true);
+  updateSkipButtonLabel();
+  const myToken = state.roundToken;
+  clearTimeout(state.sfxDelayTimer);
+  state.sfxDelayTimer = setTimeout(() => {
+    if (myToken === state.roundToken && state.roundStatus === 'playing') {
+      playCurrentClue({ forcePlay: true });
+    }
+  }, 115);
+}
+
+function appendAttemptRow({ stageIndex, type, text, artist = '' }) {
+  const entry = { stageIndex, type, text, artist };
+  state.attempts.push(entry);
+  renderAttemptRowDom(entry);
 }
 
 function renderRevealShell({ won, stageIndex, roundScore, track, vsStandingsHtml = null, nextCtaText = null, nextDisabled = false }) {
@@ -1976,6 +2282,7 @@ function renderRevealShell({ won, stageIndex, roundScore, track, vsStandingsHtml
   state.wonStageIndex = won ? stageIndex : null;
   state.roundScore = roundScore;
   state.track = track;
+  state.previewPausedAtSec = 0;
 
   if (won) {
     const isInstant = stageIndex === 0;
@@ -2001,6 +2308,7 @@ function renderRevealShell({ won, stageIndex, roundScore, track, vsStandingsHtml
     dom.revealArtworkImg.style.opacity = '1';
     const rgb = extractDominantColor(dom.revealArtworkImg);
     setArtworkWash(rgb, 1);
+    dom.gameConsole.classList.add('has-artwork-tint');
   };
   dom.revealArtworkImg.onerror = () => {
     dom.revealArtworkImg.style.opacity = '1';
@@ -2067,16 +2375,19 @@ function renderRevealShell({ won, stageIndex, roundScore, track, vsStandingsHtml
   dom.nextSongBtn.disabled = Boolean(nextDisabled);
   if (nextCtaText) dom.nextSongBtnText.textContent = nextCtaText;
 
-  dom.fpProgressFill.style.width = '0%';
+  dom.fpProgressFill.style.transform = 'scaleX(0)';
   dom.fpTimeLabel.textContent = `0:00 / 0:30`;
+  dom.fullPreviewScrub?.setAttribute('aria-valuenow', '0');
   updateFullPreviewUI(false);
-  updateHud();
+  updateHud(false, won);
   toggleFullPreview(0);
 }
 
 function finishRound(won) {
   const streakBase =
-    state.mode === 'survival'
+    state.mode === 'party'
+      ? 0
+      : state.mode === 'survival'
       ? state.survivalStreak
       : state.mode === 'kmode'
       ? state.kmodeStreak
@@ -2102,6 +2413,7 @@ function finishRound(won) {
   }
 
   if (state.mode === 'unlimited') {
+    state.savedUnlimitedRound = null;
     if (won) {
       state.unlimitedStreak += 1;
       state.unlimitedScore += scoreInfo.total;
@@ -2146,6 +2458,7 @@ function finishRound(won) {
         results: state.dailyResults,
         totalScore: total,
         savedToBoard: false,
+        inProgress: null,
       });
       if (done) {
         finalizeDailyStreak(state.dailyDateKey);
@@ -2167,12 +2480,13 @@ function finishRound(won) {
     if (won) {
       state.survivalStreak += 1;
       state.survivalScore += scoreInfo.total;
+      recordSurvivalBest(state.survivalScore, state.survivalHistory.filter((h) => h.won).length);
     } else {
       state.survivalStreak = 0;
       state.survivalLives = Math.max(0, state.survivalLives - 1);
-    }
-    if (state.survivalLives <= 0) {
-      recordSurvivalBest(state.survivalScore, state.survivalHistory.filter((h) => h.won).length);
+      if (state.survivalLives <= 0) {
+        recordSurvivalBest(state.survivalScore, state.survivalHistory.filter((h) => h.won).length);
+      }
     }
   } else if (state.mode === 'party') {
     const activePlayer = state.partyPlayers[state.partyTurnIndex % state.partyPlayers.length];
@@ -2272,6 +2586,10 @@ function setupOnlineRoomCallbacks() {
   onlineRoom.onStateChange = (rs) => {
     dom.onlineLiveDot.classList.toggle('hidden', !rs);
     if (!rs) {
+      clearTimeout(state.rankedAutoStartTimer);
+      state.rankedAutoStartTimer = null;
+      state.rankedAutoStarting = false;
+      state.onlineActionPending = false;
       state.lastOnlinePhase = null;
       if (state.mode === 'online_vs') {
         state.mode = 'versus';
@@ -2286,7 +2604,7 @@ function setupOnlineRoomCallbacks() {
       state.mode = 'versus';
       state.vsSubTab = rs.config?.ranked ? 'ranked' : 'online';
       state.onlineEloAppliedForMatch = false;
-      state.rankedAutoStarting = false;
+      state.onlineActionPending = false;
       state.lastOnlinePhase = 'lobby';
       state.lastOnlineRoundIdx = -1;
       state.lastOnlineBuzzStage = -1;
@@ -2297,6 +2615,12 @@ function setupOnlineRoomCallbacks() {
     }
 
     if (rs.phase === 'finished') {
+      clearTimeout(state.rankedAutoStartTimer);
+      state.rankedAutoStartTimer = null;
+      state.rankedAutoStarting = false;
+      state.onlineActionPending = false;
+      // Ignore subsequent 2.2s Host heartbeats once podium & ELO banner are rendered
+      if (state.lastOnlinePhase === 'finished') return;
       audioEngine.stop();
       state.mode = 'versus';
       state.lastOnlinePhase = 'finished';
@@ -2307,7 +2631,11 @@ function setupOnlineRoomCallbacks() {
 
     // Active Match Phases: 'loading' | 'countdown' | 'playing' | 'round_result'
     state.mode = 'online_vs';
-    dom.modeTabs.forEach((tab) => tab.classList.toggle('active', tab.dataset.mode === 'versus'));
+    dom.modeTabs.forEach((tab) => {
+      const active = tab.dataset.mode === 'versus';
+      tab.classList.toggle('active', active);
+      tab.setAttribute('aria-current', active ? 'page' : 'false');
+    });
     dom.filterSection.classList.add('hidden');
     dom.emptyPoolCard.classList.add('hidden');
     dom.gameConsole.classList.remove('hidden');
@@ -2341,6 +2669,11 @@ function setupOnlineRoomCallbacks() {
     }
 
     if (rs.phase === 'countdown') {
+      if (state.lastOnlineRoundIdx !== rs.roundIndex && rs.currentTrackPublic) {
+        state.lastOnlineRoundIdx = rs.roundIndex;
+        state.lastOnlineBuzzStage = 0;
+        beginRound(rs.currentTrackPublic, { autoPlay: false, resetAttempts: true });
+      }
       state.lastOnlinePhase = 'countdown';
       dom.vsOverlay.classList.remove('hidden');
       dom.vsOverlayTag.textContent = `${t('roundLabel').toUpperCase()} ${rs.roundIndex + 1} / ${rs.totalRounds}`;
@@ -2357,6 +2690,12 @@ function setupOnlineRoomCallbacks() {
     }
 
     if (rs.phase === 'playing') {
+      // Recover seamlessly if Guest missed the loading/countdown packets
+      if (state.lastOnlineRoundIdx !== rs.roundIndex && rs.currentTrackPublic) {
+        state.lastOnlineRoundIdx = rs.roundIndex;
+        state.lastOnlineBuzzStage = rs.syncedBuzzStage || 0;
+        beginRound(rs.currentTrackPublic, { autoPlay: false, resetAttempts: true });
+      }
       const justStarted = state.lastOnlinePhase !== 'playing';
       state.lastOnlinePhase = 'playing';
       dom.vsOverlay.classList.add('hidden');
@@ -2365,12 +2704,12 @@ function setupOnlineRoomCallbacks() {
       const isBuzz = rs.config.ruleset === 'buzz';
 
       if (justStarted) {
+        state.onlineActionPending = false;
         audioEngine.playSfx('go');
         if (me?.eliminated) {
           enterWaitingState(t('vsSpectating'), true);
         } else {
-          // Immediately play 0.1s opening clue!
-          playCurrentClue();
+          playCurrentClue({ forcePlay: true });
         }
       }
 
@@ -2385,11 +2724,17 @@ function setupOnlineRoomCallbacks() {
         state.stageIndex = rs.syncedBuzzStage;
         renderTimelineAxis();
         updateTimelineMask(0);
-        updateStageReadout();
+        updateStageReadout(true);
         updateSkipButtonLabel();
         if (!justStarted && state.roundStatus === 'playing') {
           audioEngine.playSfx('skip');
-          playCurrentClue();
+          const myToken = state.roundToken;
+          clearTimeout(state.sfxDelayTimer);
+          state.sfxDelayTimer = setTimeout(() => {
+            if (myToken === state.roundToken && state.roundStatus === 'playing') {
+              playCurrentClue({ forcePlay: true });
+            }
+          }, 110);
         }
       }
       return;
@@ -2398,6 +2743,7 @@ function setupOnlineRoomCallbacks() {
     if (rs.phase === 'round_result') {
       const justRevealed = state.lastOnlinePhase !== 'round_result';
       state.lastOnlinePhase = 'round_result';
+      state.onlineActionPending = false;
       dom.vsOverlay.classList.add('hidden');
       if (justRevealed && rs.currentTrackRevealed) {
         renderOnlineRoundReveal(rs);
@@ -2407,6 +2753,7 @@ function setupOnlineRoomCallbacks() {
 
   onlineRoom.onGuessFeedback = (fb) => {
     if (!fb || state.mode !== 'online_vs') return;
+    state.onlineActionPending = false;
 
     if (fb.result === 'correct') {
       audioEngine.stop();
@@ -2429,9 +2776,15 @@ function setupOnlineRoomCallbacks() {
       state.stageIndex = fb.newStageIndex;
       renderTimelineAxis();
       updateTimelineMask(0);
-      updateStageReadout();
+      updateStageReadout(true);
       updateSkipButtonLabel();
-      playCurrentClue();
+      const myToken = state.roundToken;
+      clearTimeout(state.sfxDelayTimer);
+      state.sfxDelayTimer = setTimeout(() => {
+        if (myToken === state.roundToken && state.roundStatus === 'playing') {
+          playCurrentClue({ forcePlay: true });
+        }
+      }, 110);
       return;
     }
 
@@ -2452,6 +2805,7 @@ function setupOnlineRoomCallbacks() {
     }
 
     if (fb.result === 'cooldown') {
+      updateSkipButtonLabel();
       showToast(t('vsBuzzCooldown', { sec: (fb.waitMs / 1000).toFixed(1) }), 'warn');
       return;
     }
@@ -2459,9 +2813,8 @@ function setupOnlineRoomCallbacks() {
     // Wrong or Warm Artist
     const isWarm = fb.result === 'warm-artist';
     haptic(35);
-    dom.gameConsole.classList.remove('shake');
-    void dom.gameConsole.offsetWidth;
-    dom.gameConsole.classList.add('shake');
+    triggerPopAnim(dom.gameConsole, 'shake');
+    if (!isWarm) triggerPopAnim(dom.searchInputBox, 'shake-error');
 
     appendAttemptRow({
       stageIndex: fb.stageIndex,
@@ -2479,13 +2832,22 @@ function setupOnlineRoomCallbacks() {
 
     if (fb.cooldownMs) {
       state.buzzCooldownEnd = Date.now() + fb.cooldownMs;
+      updateSkipButtonLabel();
     } else if (typeof fb.newStageIndex === 'number') {
       state.stageIndex = fb.newStageIndex;
       renderTimelineAxis();
       updateTimelineMask(0);
-      updateStageReadout();
+      updateStageReadout(true);
       updateSkipButtonLabel();
-      playCurrentClue();
+      const myToken = state.roundToken;
+      clearTimeout(state.sfxDelayTimer);
+      state.sfxDelayTimer = setTimeout(() => {
+        if (myToken === state.roundToken && state.roundStatus === 'playing') {
+          playCurrentClue({ forcePlay: true });
+        }
+      }, 115);
+    } else {
+      updateSkipButtonLabel();
     }
   };
 
@@ -2497,9 +2859,13 @@ function setupOnlineRoomCallbacks() {
     const connected = rs.players.filter((p) => p.connected);
     if (connected.length < 2) return;
     state.rankedAutoStarting = true;
-    setTimeout(() => {
-      if (onlineRoom.isActive() && onlineRoom.isHost && onlineRoom.state?.phase === 'lobby') {
-        launchOfficialRankedMatch(onlineRoom.state);
+    clearTimeout(state.rankedAutoStartTimer);
+    state.rankedAutoStartTimer = setTimeout(() => {
+      state.rankedAutoStartTimer = null;
+      const cur = onlineRoom.state;
+      const stillConnected = (cur?.players || []).filter((p) => p.connected);
+      if (onlineRoom.isActive() && onlineRoom.isHost && cur?.phase === 'lobby' && stillConnected.length >= 2) {
+        launchOfficialRankedMatch(cur);
       } else {
         state.rankedAutoStarting = false;
       }
@@ -2507,6 +2873,11 @@ function setupOnlineRoomCallbacks() {
   };
 
   onlineRoom.onDisconnect = (reason, snap, myPrevId) => {
+    clearTimeout(state.rankedAutoStartTimer);
+    state.rankedAutoStartTimer = null;
+    state.rankedAutoStarting = false;
+    state.onlineActionPending = false;
+
     if (reason === 'ranked_host_forfeit' && snap && !state.onlineEloAppliedForMatch) {
       state.onlineEloAppliedForMatch = true;
       const mePrev = snap.players?.find((p) => p.id === myPrevId);
@@ -2517,13 +2888,14 @@ function setupOnlineRoomCallbacks() {
         region: snap.config?.region || 'all',
         myScore: mePrev?.score || 0,
         oppAccountId: oppPrev?.accountId || null,
-        oppName: oppPrev?.name || 'Opponent',
+        oppName: oppPrev?.name || t('opponentFallback'),
         oppAvatar: oppPrev?.avatar || '⚡',
         oppElo: oppPrev?.elo || 1000,
         oppScore: oppPrev?.score || 0,
         outcome: 'win',
         eloBefore: res.oldElo,
         eloDelta: res.delta,
+        oppEloDelta: -res.delta,
         roundsCount: snap.totalRounds || 7,
         forfeit: true,
         isHost: false,
@@ -2599,15 +2971,15 @@ function renderOnlineLobby(rs) {
     const card = document.createElement('div');
     card.className = `lobby-player-card ${p.ready ? 'ready' : ''}`;
     const badgeCls = p.isHost ? 'host' : p.ready ? 'ready' : '';
-    const badgeTxt = p.isHost ? 'HOST' : p.ready ? 'READY' : 'WAIT';
+    const badgeTxt = p.isHost ? t('hostTag') : p.ready ? t('readyTag') : t('waitTag');
     const rBadge = getRankBadge(p.elo || 1000);
     card.innerHTML = `
       <span class="lp-avatar">${escapeHtml(p.avatar)}</span>
       <div class="lp-meta">
-        <strong>${escapeHtml(p.name)}${p.id === onlineRoom.myId ? ' (You)' : ''}</strong>
+        <strong>${escapeHtml(p.name)}${p.id === onlineRoom.myId ? escapeHtml(t('youTag')) : ''}</strong>
         <span class="lp-sub">${rBadge.icon} ${escapeHtml(rBadge.label)} · ${p.elo} ELO · ${p.pingMs}ms</span>
       </div>
-      <span class="lp-badge ${badgeCls}">${badgeTxt}</span>
+      <span class="lp-badge ${badgeCls}">${escapeHtml(badgeTxt)}</span>
     `;
     dom.lobbyPlayersGrid.appendChild(card);
   });
@@ -2642,7 +3014,7 @@ function renderOnlineLobby(rs) {
 }
 
 function formatPlayerLiveStatus(p) {
-  if (p.eliminated) return { text: 'Out', cls: 'failed' };
+  if (p.eliminated) return { text: t('outTag'), cls: 'failed' };
   if (p.status === 'solved') return { text: t('vsStatusSolved', { stage: getStageLabel(p.solvedStage ?? 0) }), cls: 'solved' };
   if (p.status === 'failed') return { text: t('vsStatusFailed'), cls: 'failed' };
   if (p.status === 'typing') return { text: t('vsStatusTyping'), cls: 'typing' };
@@ -2650,9 +3022,25 @@ function formatPlayerLiveStatus(p) {
   return { text: t('vsStatusListening', { stage: getStageLabel(p.stageIndex ?? 0) }), cls: '' };
 }
 
+function sortOnlineStandings(players, rs) {
+  const isKnockout = rs?.config?.ruleset === 'knockout';
+  return [...players].sort((a, b) => {
+    if (rs?.forfeitWinnerId) {
+      if (a.id === rs.forfeitWinnerId) return -1;
+      if (b.id === rs.forfeitWinnerId) return 1;
+    }
+    if (isKnockout) {
+      if (Boolean(a.eliminated) !== Boolean(b.eliminated)) return a.eliminated ? 1 : -1;
+      if ((b.lives || 0) !== (a.lives || 0)) return (b.lives || 0) - (a.lives || 0);
+    }
+    return b.score - a.score || b.wins - a.wins;
+  });
+}
+
 function renderOnlineLiveHud(rs) {
   const me = onlineRoom.getMe();
   const others = onlineRoom.getOpponents();
+  const isKnockout = rs.config?.ruleset === 'knockout';
 
   // 1v1 Head-to-Head Duel Bar vs 3-16 Party Room Roster
   if (rs.players.length <= 2) {
@@ -2661,8 +3049,9 @@ function renderOnlineLiveHud(rs) {
 
     if (me) {
       const ms = formatPlayerLiveStatus(me);
+      const hearts = isKnockout ? ` ${'❤️'.repeat(Math.max(0, me.lives || 0))}` : '';
       dom.duelMeAvatar.textContent = me.avatar;
-      dom.duelMeName.textContent = me.name;
+      dom.duelMeName.textContent = `${me.name}${hearts}`;
       dom.duelMeScore.textContent = me.score.toLocaleString();
       dom.duelMeStatus.textContent = ms.text;
       dom.duelMeStatus.className = `duel-status ${ms.cls}`;
@@ -2671,32 +3060,33 @@ function renderOnlineLiveHud(rs) {
     const opp = others[0];
     if (opp) {
       const os = formatPlayerLiveStatus(opp);
+      const hearts = isKnockout ? ` ${'❤️'.repeat(Math.max(0, opp.lives || 0))}` : '';
       dom.duelOppAvatar.textContent = opp.avatar;
-      dom.duelOppName.textContent = opp.name;
+      dom.duelOppName.textContent = `${opp.name}${hearts}`;
       dom.duelOppScore.textContent = opp.score.toLocaleString();
       dom.duelOppStatus.textContent = os.text;
       dom.duelOppStatus.className = `duel-status ${os.cls}`;
     } else {
       dom.duelOppAvatar.textContent = '🎧';
-      dom.duelOppName.textContent = 'Solo Test';
+      dom.duelOppName.textContent = t('soloTestTag');
       dom.duelOppScore.textContent = '0';
       dom.duelOppStatus.textContent = '—';
     }
 
     const totalScore = (me?.score || 0) + (opp?.score || 0);
-    const pct = totalScore > 0 ? Math.max(10, Math.min(90, Math.round(((me?.score || 0) / totalScore) * 100))) : 50;
-    dom.duelTugFill.style.width = `${pct}%`;
+    const ratio = totalScore > 0 ? Math.max(0.1, Math.min(0.9, (me?.score || 0) / totalScore)) : 0.5;
+    dom.duelTugFill.style.transform = `scaleX(${ratio.toFixed(3)})`;
   } else {
     dom.vsDuelBar.classList.add('hidden');
     dom.vsRosterWrap.classList.remove('hidden');
 
-    const sorted = [...rs.players].sort((a, b) => b.score - a.score);
+    const sorted = sortOnlineStandings(rs.players, rs);
     dom.vsRosterStrip.innerHTML = '';
     sorted.forEach((p) => {
       const chip = document.createElement('span');
       const st = formatPlayerLiveStatus(p);
       chip.className = `roster-chip ${p.id === onlineRoom.myId ? 'me' : ''} ${p.status === 'solved' ? 'solved' : ''} ${p.eliminated ? 'eliminated' : ''}`;
-      const hearts = rs.config.ruleset === 'knockout' ? ` ${'❤️'.repeat(Math.max(0, p.lives))}` : '';
+      const hearts = isKnockout ? ` ${'❤️'.repeat(Math.max(0, p.lives))}` : '';
       chip.innerHTML = `<span>${escapeHtml(p.avatar)} ${escapeHtml(p.name)}${hearts}</span><strong>${p.score.toLocaleString()}</strong><span>${escapeHtml(st.text)}</span>`;
       dom.vsRosterStrip.appendChild(chip);
     });
@@ -2737,7 +3127,7 @@ function renderOnlineRoundReveal(rs) {
         p.status === 'solved'
           ? `${getStageLabel(p.solvedStage ?? 0)} · +${p.roundPoints}`
           : p.eliminated
-          ? 'OUT'
+          ? t('outTag')
           : '0';
       return `<div class="vs-round-row">
         <div class="vs-round-row-left"><span>${escapeHtml(p.avatar)}</span><strong>${escapeHtml(p.name)}</strong><span class="lp-sub">(${p.score.toLocaleString()})</span></div>
@@ -2767,16 +3157,15 @@ function renderOnlineFinishedPodium(rs) {
   dom.localPartyBox.classList.add('hidden');
   dom.vsFinishedBox.classList.remove('hidden');
 
-  const ranked = [...rs.players].sort((a, b) => {
-    if (rs.forfeitWinnerId) {
-      if (a.id === rs.forfeitWinnerId) return -1;
-      if (b.id === rs.forfeitWinnerId) return 1;
-    }
-    return b.score - a.score || b.wins - a.wins;
-  });
+  const ranked = sortOnlineStandings(rs.players, rs);
   const me = onlineRoom.getMe();
   const topScore = ranked[0]?.score || 0;
-  const isTie = !rs.forfeitWinnerId && ranked.length > 1 && ranked[1].score === topScore;
+  const isKnockout = rs.config?.ruleset === 'knockout';
+  const isTie =
+    !rs.forfeitWinnerId &&
+    ranked.length > 1 &&
+    ranked[1].score === topScore &&
+    (!isKnockout || (Boolean(ranked[0].eliminated) === Boolean(ranked[1].eliminated) && (ranked[0].lives || 0) === (ranked[1].lives || 0)));
 
   // Apply ELO update once for multi-player online matches
   dom.vsEloDeltaBadge.classList.add('hidden');
@@ -2786,11 +3175,15 @@ function renderOnlineFinishedPodium(rs) {
   if (!state.onlineEloAppliedForMatch && ranked.length >= 2 && me) {
     state.onlineEloAppliedForMatch = true;
     const opps = onlineRoom.getOpponents();
+    const meTiedFirst =
+      isTie &&
+      me.score === topScore &&
+      (!isKnockout || (!me.eliminated && (me.lives || 0) === (ranked[0]?.lives || 0)));
     const outcome = rs.forfeitWinnerId
       ? rs.forfeitWinnerId === me.id
         ? 'win'
         : 'loss'
-      : isTie && me.score === topScore
+      : meTiedFirst
       ? 'draw'
       : ranked[0].id === me.id
       ? 'win'
@@ -2803,6 +3196,8 @@ function renderOnlineFinishedPodium(rs) {
       dom.vsEloDeltaBadge.textContent = `${res.newBadge.icon} ${res.newBadge.label} · ${res.newElo.toLocaleString()} ELO (${sign}${res.delta})`;
       dom.vsEloDeltaBadge.classList.remove('hidden');
 
+      onlineRoom.updateMyElo(res.newElo);
+
       if (res.promoted) {
         dom.vsPromotionBanner.textContent = t('rankedPromoted', { rank: res.newBadge.label });
         dom.vsPromotionBanner.classList.remove('hidden', 'demoted');
@@ -2813,21 +3208,27 @@ function renderOnlineFinishedPodium(rs) {
         dom.vsPromotionBanner.classList.remove('hidden');
       }
 
+      const oppExpected = 1 / (1 + Math.pow(10, (res.oldElo - (opp?.elo || 1000)) / 400));
+      const oppActual = outcome === 'win' ? 0 : outcome === 'loss' ? 1 : 0.5;
+      const oppDeltaEst = Math.round(32 * (oppActual - oppExpected));
+
       accountService.recordRankedMatch({
         roomCode: rs.code,
         region: rs.config?.region || 'all',
         myScore: me.score || 0,
         oppAccountId: opp?.accountId || null,
-        oppName: opp?.name || 'Opponent',
+        oppName: opp?.name || t('opponentFallback'),
         oppAvatar: opp?.avatar || '🎧',
         oppElo: opp?.elo || 1000,
         oppScore: opp?.score || 0,
         outcome,
         eloBefore: res.oldElo,
         eloDelta: res.delta,
+        oppEloDelta: oppDeltaEst,
         roundsCount: rs.totalRounds || 7,
         forfeit: Boolean(rs.forfeitWinnerId),
         isHost: onlineRoom.isHost,
+        hostHasAccount: Boolean(rs.players.find((p) => p.isHost)?.accountId),
       });
       triggerCloudSync(true);
       updateRankPill();
@@ -2835,7 +3236,10 @@ function renderOnlineFinishedPodium(rs) {
       const avgOppElo = opps.reduce((s, o) => s + (o.elo || 1000), 0) / Math.max(1, opps.length);
       const res = recordVersusOutcome({ outcome, opponentElo: avgOppElo });
       const sign = res.delta >= 0 ? '+' : '';
-      dom.vsEloDeltaBadge.textContent = t('vsEloChange', { elo: res.newElo, delta: `${sign}${res.delta}` });
+      dom.vsEloDeltaBadge.textContent = t('practiceRatingChange', {
+        elo: res.newElo.toLocaleString(),
+        delta: `${sign}${res.delta}`,
+      });
       dom.vsEloDeltaBadge.classList.remove('hidden');
       triggerCloudSync();
       updateRankPill();
@@ -2843,13 +3247,13 @@ function renderOnlineFinishedPodium(rs) {
   }
 
   dom.vsFinishedEyebrow.textContent = isRanked
-    ? `RANKED 1v1 · ${rs.code}${rs.forfeitWinnerId ? ' · WO' : ` · ${rs.totalRounds} ROUNDS`}`
-    : `${rs.code} · ${rs.totalRounds} ROUNDS`;
+    ? `RANKED 1v1 · ${rs.code}${rs.forfeitWinnerId ? ' · WO' : ` · ${rs.totalRounds} ${t('roundsTag')}`}`
+    : `${rs.code} · ${rs.totalRounds} ${t('roundsTag')}`;
 
   if (me && ((rs.forfeitWinnerId && rs.forfeitWinnerId === me.id) || (ranked[0]?.id === me.id && !isTie))) {
     dom.vsFinishedTitle.textContent = t('vsYouWonMatch');
     launchConfetti(true);
-  } else if (isTie) {
+  } else if (isTie && me && me.score === topScore) {
     dom.vsFinishedTitle.textContent = t('vsDrawMatch');
   } else {
     dom.vsFinishedTitle.textContent = t('vsYouLostMatch');
@@ -2870,7 +3274,7 @@ function renderOnlineFinishedPodium(rs) {
 }
 
 // ============================================================================
-// AI RIVAL 1v1 REAL-TIME SPARRING DUEL (Same Versus Arena HUD & ELO!)
+// AI RIVAL 1v1 REAL-TIME SPARRING DUEL (Same Versus Arena HUD & Practice Rating)
 // ============================================================================
 
 async function startAiDuel() {
@@ -2893,7 +3297,11 @@ async function startAiDuel() {
   state.aiHistory = [];
   state.mode = 'ai_vs';
 
-  dom.modeTabs.forEach((tab) => tab.classList.toggle('active', tab.dataset.mode === 'versus'));
+  dom.modeTabs.forEach((tab) => {
+    const active = tab.dataset.mode === 'versus';
+    tab.classList.toggle('active', active);
+    tab.setAttribute('aria-current', active ? 'page' : 'false');
+  });
   dom.filterSection.classList.add('hidden');
   dom.emptyPoolCard.classList.add('hidden');
   dom.gameConsole.classList.remove('hidden');
@@ -2950,11 +3358,12 @@ function beginAiRound(idx) {
       dom.vsOverlay.classList.add('hidden');
       audioEngine.playSfx('go');
       const roundSec = 30;
+      state.aiRoundDurationMs = roundSec * 1000;
       state.aiRoundStartedAt = Date.now();
-      state.aiRoundEndsAt = state.aiRoundStartedAt + roundSec * 1000;
-      playCurrentClue();
+      state.aiRoundEndsAt = state.aiRoundStartedAt + state.aiRoundDurationMs;
+      playCurrentClue({ forcePlay: true });
 
-      state.aiTimerHandle = setTimeout(() => endAiRound(), roundSec * 1000 + 60);
+      state.aiTimerHandle = setTimeout(() => endAiRound(), state.aiRoundDurationMs + 60);
 
       aiRival.scheduleRound({
         rivalKey: state.aiSelectedKey,
@@ -3028,12 +3437,13 @@ function renderAiDuelBar() {
   dom.duelOppStatus.className = `duel-status ${os.cls}`;
 
   const total = state.aiMeScore + state.aiOppScore;
-  dom.duelTugFill.style.width = `${total > 0 ? Math.max(10, Math.min(90, Math.round((state.aiMeScore / total) * 100))) : 50}%`;
+  const ratio = total > 0 ? Math.max(0.1, Math.min(0.9, state.aiMeScore / total)) : 0.5;
+  dom.duelTugFill.style.transform = `scaleX(${ratio.toFixed(3)})`;
 }
 
 function handleAiPlayerFinished(won) {
   const elapsedMs = Math.max(100, Date.now() - state.aiRoundStartedAt);
-  const totalMs = Math.max(1000, state.aiRoundEndsAt - state.aiRoundStartedAt);
+  const totalMs = Math.max(1000, state.aiRoundDurationMs || 30000);
 
   if (won) {
     const base = STAGES[state.stageIndex]?.basePoints || 200;
@@ -3159,7 +3569,10 @@ function finishAiMatch() {
 
   dom.vsFinishedEyebrow.textContent = `1v1 VS ${opp.name.toUpperCase()}`;
   const sign = eloRes.delta >= 0 ? '+' : '';
-  dom.vsEloDeltaBadge.textContent = t('vsEloChange', { elo: eloRes.newElo, delta: `${sign}${eloRes.delta}` });
+  dom.vsEloDeltaBadge.textContent = t('practiceRatingChange', {
+    elo: eloRes.newElo.toLocaleString(),
+    delta: `${sign}${eloRes.delta}`,
+  });
   dom.vsEloDeltaBadge.classList.remove('hidden');
 
   dom.vsFinishedTitle.textContent =
@@ -3447,7 +3860,7 @@ async function handleCloudConfigSubmit() {
   const key = dom.accCloudKeyInput.value.trim();
   if (!url || !key) {
     dom.accCloudStatus.classList.add('error');
-    dom.accCloudStatus.textContent = 'URL & Anon Key required.';
+    dom.accCloudStatus.textContent = t('errCloudFields');
     return;
   }
 
@@ -3467,7 +3880,7 @@ async function handleCloudConfigSubmit() {
     }
   } catch (err) {
     dom.accCloudStatus.classList.add('error');
-    dom.accCloudStatus.textContent = err?.message || 'Supabase connection failed';
+    dom.accCloudStatus.textContent = translateError(err, 'errCloudConnect');
   } finally {
     dom.accCloudSaveBtn.disabled = false;
   }
@@ -3492,7 +3905,8 @@ function renderRankedArena() {
   dom.rankedTierEmblem.style.borderColor = `${badge.color}66`;
   dom.rankedTierName.textContent = badge.label;
   dom.rankedEloNum.textContent = `${elo.toLocaleString()} ELO`;
-  dom.rankedProgressFill.style.width = `${badge.progressPct}%`;
+  const progRatio = Math.max(0, Math.min(1, (badge.progressPct || 0) / 100));
+  dom.rankedProgressFill.style.transform = `scaleX(${progRatio.toFixed(3)})`;
   dom.rankedNextText.textContent =
     badge.nextTierLabel === 'MAX'
       ? t('rankedMaxRank')
@@ -3584,13 +3998,14 @@ async function renderRankedHistory() {
     const div = document.createElement('div');
     div.className = 'breakdown-item';
     const outcomeCls = m.outcome === 'win' ? 'win' : m.outcome === 'loss' ? 'loss' : 'draw';
+    const outcomeLabel = m.outcome === 'win' ? t('winShort') : m.outcome === 'loss' ? t('lossShort') : t('drawShort');
     const sign = m.eloDelta >= 0 ? '+' : '';
-    const tag = `${m.outcome.toUpperCase()}${m.forfeit ? ' WO' : ''} ${sign}${m.eloDelta}`;
+    const tag = `${outcomeLabel}${m.forfeit ? ' WO' : ''} ${sign}${m.eloDelta}`;
     div.innerHTML = `
       <div class="breakdown-left">
         <span class="lp-avatar">${escapeHtml(m.oppAvatar || '⚡')}</span>
         <div class="breakdown-song">
-          <strong>vs ${escapeHtml(m.oppName || 'Opponent')}</strong>
+          <strong>vs ${escapeHtml(m.oppName || t('opponentFallback'))}</strong>
           <span>${m.myScore.toLocaleString()} — ${m.oppScore.toLocaleString()} ${t('pts')} · ${escapeHtml(m.roomCode || 'RANKED')}</span>
         </div>
       </div>
@@ -3650,7 +4065,7 @@ async function startRankedQueue() {
   rankedMatchmaker.onError = (err) => {
     setRankedQueueUI(false);
     dom.rankedQueueNotice.classList.add('error');
-    dom.rankedQueueNotice.textContent = err?.message || t('vsJoinErr');
+    dom.rankedQueueNotice.textContent = translateError(err, 'errQueueConnect');
   };
 
   setRankedQueueUI(true);
@@ -3686,16 +4101,12 @@ async function startRankedQueue() {
   } catch (err) {
     setRankedQueueUI(false);
     dom.rankedQueueNotice.classList.add('error');
-    dom.rankedQueueNotice.textContent = err?.message || t('vsJoinErr');
+    dom.rankedQueueNotice.textContent = translateError(err, 'errQueueConnect');
   }
 }
 
 function formatRoomError(err) {
-  const code = String(err?.message || '');
-  if (code === 'ROOM_FULL') return t('vsRoomFullErr');
-  if (code === 'ROOM_IN_PROGRESS') return t('vsRoomInProgressErr');
-  if (code === 'ROOM_NOT_FOUND' || code === 'INVALID_CODE') return t('vsJoinErr');
-  return code || t('vsJoinErr');
+  return translateError(err, 'vsJoinErr');
 }
 
 async function createDirectRankedRoom() {
@@ -3806,7 +4217,7 @@ function renderVersusHub() {
 
 let activeViewName = 'play';
 
-function showView(viewName) {
+function showView(viewName, dir = 0) {
   const views = {
     play: dom.playView,
     daily: dom.dailyIntroView,
@@ -3826,6 +4237,7 @@ function showView(viewName) {
     const show = key === viewName;
     el.classList.toggle('hidden', !show);
     if (show && changed) {
+      el.style.setProperty('--view-dir', String(dir));
       el.classList.remove('view-entering');
       void el.offsetWidth;
       el.classList.add('view-entering');
@@ -3841,10 +4253,35 @@ function showView(viewName) {
   });
 }
 
-function switchMode(newMode) {
+function switchMode(newMode, { forceReset = false } = {}) {
+  const expectedView = newMode === 'unlimited' ? 'play' : newMode;
+  if (!forceReset && state.mode === newMode && activeViewName === expectedView) {
+    return;
+  }
+
+  // Snapshot active Free Play round before leaving so returning feels seamless!
+  if (state.mode === 'unlimited' && newMode !== 'unlimited' && !state.challenge && state.track && state.roundStatus === 'playing') {
+    state.savedUnlimitedRound = {
+      track: state.track,
+      stageIndex: state.stageIndex,
+      attempts: state.attempts.map((a) => ({ ...a })),
+    };
+  }
+
   audioEngine.stop();
   aiRival.stop();
   clearTimeout(state.aiTimerHandle);
+  clearTimeout(state.audioErrorSkipTimer);
+  clearTimeout(state.sfxDelayTimer);
+  clearTimeout(state.searchTimer);
+  clearTimeout(state.rankedAutoStartTimer);
+  state.rankedAutoStartTimer = null;
+  if (state.searchAbort) {
+    state.searchAbort.abort();
+    state.searchAbort = null;
+  }
+  hideSuggestions();
+
   if (newMode !== 'versus' && rankedMatchmaker.isSearching()) {
     rankedMatchmaker.cancel();
   }
@@ -3855,16 +4292,22 @@ function switchMode(newMode) {
     onlineRoom.leave();
   }
 
+  const nextIdx = MODE_TAB_ORDER.indexOf(newMode);
+  const dir = nextIdx >= 0 ? Math.sign(nextIdx - state.prevTabIdx) : 0;
+  if (nextIdx >= 0) state.prevTabIdx = nextIdx;
+
   state.mode = newMode;
   dom.modeTabs.forEach((tab) => {
     const isActive = tab.dataset.mode === newMode;
     tab.classList.toggle('active', isActive);
+    tab.setAttribute('aria-current', isActive ? 'page' : 'false');
     if (isActive && typeof tab.scrollIntoView === 'function') {
       tab.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
     }
   });
   navGlider?.measure();
   dom.filterSection.classList.toggle('hidden', newMode !== 'unlimited');
+  dom.customArtistBanner.classList.toggle('hidden', newMode !== 'unlimited' || !state.customArtist);
   dom.kmodeActiveBar?.classList.add('hidden');
   dom.emptyPoolCard.classList.add('hidden');
   dom.gameConsole.classList.remove('hidden');
@@ -3875,35 +4318,47 @@ function switchMode(newMode) {
   dom.hudLeaveVsBtn.classList.add('hidden');
 
   if (newMode === 'unlimited') {
-    showView('play');
-    if (state.challenge) dom.challengeBanner.classList.remove('hidden');
-    startUnlimitedRound(false);
+    showView('play', dir);
+    if (state.challenge) {
+      dom.challengeBanner.classList.remove('hidden');
+      dom.filterSection.classList.add('hidden');
+    } else if (state.savedUnlimitedRound?.track && !forceReset) {
+      const snap = state.savedUnlimitedRound;
+      state.savedUnlimitedRound = null;
+      updatePoolCountUI();
+      state.attempts = snap.attempts;
+      beginRound(snap.track, { autoPlay: false, resetAttempts: false, restoreStageIndex: snap.stageIndex });
+      updateHud(true);
+    } else {
+      startUnlimitedRound(false);
+      updateHud(true);
+    }
   } else if (newMode === 'daily') {
     clearChallengeMode(false);
     state.isArchiveRun = false;
     state.dailyDateKey = getUtcDateKey();
     renderDailyLobby();
-    showView('daily');
+    showView('daily', dir);
   } else if (newMode === 'archive') {
     clearChallengeMode(false);
     renderArchiveGrid();
-    showView('archive');
+    showView('archive', dir);
   } else if (newMode === 'survival') {
     clearChallengeMode(false);
     renderSurvivalScreen(false);
-    showView('survival');
+    showView('survival', dir);
   } else if (newMode === 'kmode') {
     clearChallengeMode(false);
     renderKModeHub(false);
-    showView('kmode');
+    showView('kmode', dir);
   } else if (newMode === 'versus') {
     clearChallengeMode(false);
     renderVersusHub();
-    showView('versus');
+    showView('versus', dir);
   }
 }
 
-function updateHud() {
+function updateHud(instantScore = false, popStreak = false) {
   const diff = state.track?.difficulty || 'medium';
   dom.hudTierDot.className = `tier-dot ${diff}`;
   dom.hudTierText.textContent = getDiffLabel(diff);
@@ -3914,13 +4369,14 @@ function updateHud() {
 
   if (state.mode === 'unlimited') {
     dom.hudModePill.textContent = state.challenge
-      ? 'CHALLENGE'
+      ? t('modeChallenge')
       : state.customArtist
-      ? 'ARTIST'
+      ? t('modeArtist')
       : t('navUnlimited').toUpperCase();
     dom.hudPrimaryLabel.textContent = t('streakLabel');
     dom.hudPrimaryVal.textContent = `${state.unlimitedStreak}`;
-    animateScoreValue(state.unlimitedScore);
+    updateStreakTierVisual(state.unlimitedStreak, popStreak);
+    animateScoreValue(state.unlimitedScore, instantScore);
   } else if (state.mode === 'kmode') {
     dom.hudModePill.textContent = 'KMODE';
     if (state.kmodeStyle === 'survival') {
@@ -3934,17 +4390,21 @@ function updateHud() {
       }
       dom.hudPrimaryLabel.textContent = t('comboLabel');
       dom.hudPrimaryVal.textContent = `${state.kmodeStreak}×`;
+      updateStreakTierVisual(state.kmodeStreak, popStreak);
     } else if (state.kmodeStyle === 'fullrun') {
       dom.hudPrimaryLabel.textContent = t('roundLabel');
       dom.hudPrimaryVal.textContent = `${Math.min(state.kmodeIndex + 1, state.kmodeQueue.length)}/${state.kmodeQueue.length}`;
+      updateStreakTierVisual(0, false);
     } else {
       dom.hudPrimaryLabel.textContent = t('streakLabel');
       dom.hudPrimaryVal.textContent = `${state.kmodeStreak}`;
+      updateStreakTierVisual(state.kmodeStreak, popStreak);
     }
-    animateScoreValue(state.kmodeScore);
+    animateScoreValue(state.kmodeScore, instantScore);
     updateKModeActiveBar();
   } else if (state.mode === 'daily' || state.mode === 'archive') {
-    dom.hudModePill.textContent = state.mode === 'daily' ? `DAILY ${state.dailyRoundIdx + 1}/5` : state.dailyDateKey;
+    dom.hudModePill.textContent =
+      state.mode === 'daily' ? t('modeDaily', { idx: state.dailyRoundIdx + 1 }) : state.dailyDateKey;
     dom.hudDailyDots.classList.remove('hidden');
     dom.hudDailyDots.innerHTML = '';
     for (let i = 0; i < 5; i++) {
@@ -3963,7 +4423,8 @@ function updateHud() {
     const total = state.dailyResults.reduce((a, b) => a + b.score, 0);
     dom.hudPrimaryLabel.textContent = t('roundLabel');
     dom.hudPrimaryVal.textContent = `${state.dailyRoundIdx + 1}/5`;
-    animateScoreValue(total);
+    updateStreakTierVisual(0, false);
+    animateScoreValue(total, instantScore);
   } else if (state.mode === 'survival') {
     dom.hudModePill.textContent = 'SURVIVAL';
     dom.hudLives.classList.remove('hidden');
@@ -3976,7 +4437,8 @@ function updateHud() {
     }
     dom.hudPrimaryLabel.textContent = t('comboLabel');
     dom.hudPrimaryVal.textContent = `${state.survivalStreak}×`;
-    animateScoreValue(state.survivalScore);
+    updateStreakTierVisual(state.survivalStreak, popStreak);
+    animateScoreValue(state.survivalScore, instantScore);
   } else if (state.mode === 'party') {
     const player = state.partyPlayers[state.partyTurnIndex % state.partyPlayers.length];
     const roundNum = Math.floor(state.partyTurnIndex / state.partyPlayers.length) + 1;
@@ -3985,19 +4447,22 @@ function updateHud() {
     dom.hudPartyPlayer.innerHTML = `<span class="party-color-dot" style="background:${player.color}"></span><span>${escapeHtml(player.name)}</span>`;
     dom.hudPrimaryLabel.textContent = t('roundLabel');
     dom.hudPrimaryVal.textContent = `${state.partyTurnIndex + 1}/${state.partyTotalTurns}`;
-    animateScoreValue(player.score);
+    updateStreakTierVisual(0, false);
+    animateScoreValue(player.score, instantScore);
   } else if (state.mode === 'online_vs' && onlineRoom.state) {
     const rs = onlineRoom.state;
     const me = onlineRoom.getMe();
     dom.hudModePill.textContent = rs.config?.ranked ? `RANKED · ${rs.code}` : `ROOM ${rs.code}`;
     dom.hudPrimaryLabel.textContent = t('roundLabel');
     dom.hudPrimaryVal.textContent = `${rs.roundIndex + 1}/${rs.totalRounds}`;
-    animateScoreValue(me?.score || 0);
+    updateStreakTierVisual(0, false);
+    animateScoreValue(me?.score || 0, instantScore);
   } else if (state.mode === 'ai_vs') {
     dom.hudModePill.textContent = settings.lang === 'id' ? 'LATIHAN 1v1' : 'PRACTICE 1v1';
     dom.hudPrimaryLabel.textContent = t('roundLabel');
     dom.hudPrimaryVal.textContent = `${state.aiRoundIdx + 1}/${state.aiTracks.length}`;
-    animateScoreValue(state.aiMeScore);
+    updateStreakTierVisual(0, false);
+    animateScoreValue(state.aiMeScore, instantScore);
   }
 }
 
@@ -4057,7 +4522,10 @@ function renderKModeHub(showSummary = false) {
   syncKModeRegionOptions();
 
   const playlists = kmodeLibrary.getAll();
-  dom.kmodeVaultCount.textContent = `${playlists.length} ${playlists.length === 1 ? 'Playlist' : 'Playlists'}`;
+  dom.kmodeVaultCount.textContent =
+    playlists.length === 1
+      ? t('playlistCountOne', { n: playlists.length })
+      : t('playlistCountMany', { n: playlists.length });
 
   dom.kmodeEmptyState.classList.toggle('hidden', playlists.length > 0);
   dom.kmodeListSection.classList.toggle('hidden', playlists.length === 0);
@@ -4122,37 +4590,43 @@ function renderKModeHub(showSummary = false) {
 }
 
 async function createKModeStarter(kind) {
-  audioEngine.playSfx('tick');
-  const pool = infinitePool.getAllTracks();
-  let tracks = [];
-  let name = '';
-  let emoji = '🎧';
+  if (state.kmodeStarterBusy) return;
+  state.kmodeStarterBusy = true;
+  try {
+    audioEngine.playSfx('tick');
+    const pool = infinitePool.getAllTracks();
+    let tracks = [];
+    let name = '';
+    let emoji = '🎧';
 
-  if (kind === 'indo') {
-    name = t('kmodeStarterIndo');
-    emoji = '🌙';
-    tracks = pool.filter((s) => s.region === 'indonesia');
-  } else if (kind === 'global') {
-    name = t('kmodeStarterGlobal');
-    emoji = '🔥';
-    tracks = pool.filter((s) => s.region === 'global' && (s.difficulty === 'easy' || s.difficulty === 'medium'));
-  } else {
-    name = t('kmodeStarterKpopJpop');
-    emoji = '⚡';
-    tracks = pool.filter((s) => s.region === 'kpop' || s.region === 'jpop');
+    if (kind === 'indo') {
+      name = t('kmodeStarterIndo');
+      emoji = '🌙';
+      tracks = pool.filter((s) => s.region === 'indonesia');
+    } else if (kind === 'global') {
+      name = t('kmodeStarterGlobal');
+      emoji = '🔥';
+      tracks = pool.filter((s) => s.region === 'global' && (s.difficulty === 'easy' || s.difficulty === 'medium'));
+    } else {
+      name = t('kmodeStarterKpopJpop');
+      emoji = '⚡';
+      tracks = pool.filter((s) => s.region === 'kpop' || s.region === 'jpop');
+    }
+
+    const picked = smartShuffleTracks(tracks).slice(0, 20);
+    if (picked.length < 2) return;
+
+    const saved = await kmodeLibrary.savePlaylist({
+      name,
+      emoji,
+      sourceTag: 'Starter Pack',
+      tracks: picked,
+    });
+    showToast(t('kmodeSavedToast', { name: saved.name, count: saved.tracks.length }), 'success');
+    renderKModeHub(false);
+  } finally {
+    state.kmodeStarterBusy = false;
   }
-
-  const picked = smartShuffleTracks(tracks).slice(0, 20);
-  if (picked.length < 2) return;
-
-  const saved = await kmodeLibrary.savePlaylist({
-    name,
-    emoji,
-    sourceTag: 'Starter Pack',
-    tracks: picked,
-  });
-  showToast(t('kmodeSavedToast', { name: saved.name, count: saved.tracks.length }), 'success');
-  renderKModeHub(false);
 }
 
 function updateKModeActiveBar() {
@@ -4163,9 +4637,9 @@ function updateKModeActiveBar() {
   if (state.kmodeStyle === 'fullrun') {
     dom.kmodeActiveMeta.textContent = `${Math.min(state.kmodeIndex + 1, state.kmodeQueue.length)} / ${state.kmodeQueue.length}`;
   } else if (state.kmodeStyle === 'survival') {
-    dom.kmodeActiveMeta.textContent = `❤️ ${state.kmodeLives} · ${pl.tracks.length} ${settings.lang === 'id' ? 'lagu' : 'songs'}`;
+    dom.kmodeActiveMeta.textContent = `❤️ ${state.kmodeLives} · ${t('kmodeTrackCount', { count: pl.tracks.length })}`;
   } else {
-    dom.kmodeActiveMeta.textContent = `∞ · ${pl.tracks.length} ${settings.lang === 'id' ? 'lagu' : 'songs'}`;
+    dom.kmodeActiveMeta.textContent = `∞ · ${t('kmodeTrackCount', { count: pl.tracks.length })}`;
   }
   dom.kmodeRerollBtn.classList.toggle('hidden', state.kmodeStyle !== 'endless');
 }
@@ -4223,8 +4697,13 @@ function startKModeSession(playlist) {
   state.kmodeLives = 3;
   state.kmodeHistory = [];
 
-  dom.modeTabs.forEach((tab) => tab.classList.toggle('active', tab.dataset.mode === 'kmode'));
+  dom.modeTabs.forEach((tab) => {
+    const active = tab.dataset.mode === 'kmode';
+    tab.classList.toggle('active', active);
+    tab.setAttribute('aria-current', active ? 'page' : 'false');
+  });
   dom.filterSection.classList.add('hidden');
+  dom.customArtistBanner.classList.add('hidden');
   dom.emptyPoolCard.classList.add('hidden');
   dom.gameConsole.classList.remove('hidden');
   dom.vsDuelBar.classList.add('hidden');
@@ -4238,6 +4717,7 @@ function startKModeSession(playlist) {
 
   const firstTrack = state.kmodeStyle === 'fullrun' ? state.kmodeQueue[0] : pickNextKModeShuffleTrack();
   beginRound(firstTrack, { autoPlay: false });
+  updateHud(true);
 }
 
 function advanceKModeTrack() {
@@ -4505,6 +4985,12 @@ function handleKModeStudioSearchInput() {
   const q = dom.kmodeSearchInput.value.trim();
   state.kmodeDraft.lastSearchQuery = q;
 
+  clearTimeout(state.kmodeDraft.searchTimer);
+  if (state.kmodeDraft.searchAbort) {
+    state.kmodeDraft.searchAbort.abort();
+    state.kmodeDraft.searchAbort = null;
+  }
+
   if (q.length < 2) {
     dom.kmodeAddArtistTopBtn.classList.add('hidden');
     dom.kmodeSearchResults.innerHTML = `<div class="kmode-search-empty">${escapeHtml(t('kmodeSearchHint'))}</div>`;
@@ -4519,9 +5005,6 @@ function handleKModeStudioSearchInput() {
   if (local.length) renderKModeSearchResults(local);
   else dom.kmodeSearchResults.innerHTML = `<div class="kmode-search-empty">${escapeHtml(t('searchingLive'))}</div>`;
 
-  clearTimeout(state.kmodeDraft.searchTimer);
-  if (state.kmodeDraft.searchAbort) state.kmodeDraft.searchAbort.abort();
-
   state.kmodeDraft.searchTimer = setTimeout(async () => {
     const controller = new AbortController();
     state.kmodeDraft.searchAbort = controller;
@@ -4530,7 +5013,7 @@ function handleKModeStudioSearchInput() {
       limit: 18,
       signal: controller.signal,
     });
-    if (dom.kmodeSearchInput.value.trim() !== q) return;
+    if (controller.signal.aborted || dom.kmodeSearchInput.value.trim() !== q) return;
     const merged = dedupeTracks([...live, ...local]).slice(0, 20);
     renderKModeSearchResults(merged);
   }, 220);
@@ -4539,8 +5022,8 @@ function handleKModeStudioSearchInput() {
 function setKModeProgressUI(visible, { done = 0, total = 0, matched = 0 } = {}) {
   dom.kmodeImportProgress.classList.toggle('hidden', !visible);
   if (!visible) return;
-  const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 12;
-  dom.kmodeProgressFill.style.width = `${pct}%`;
+  const ratio = total > 0 ? Math.min(1, Math.max(0.06, done / total)) : 0.12;
+  dom.kmodeProgressFill.style.transform = `scaleX(${ratio.toFixed(3)})`;
   dom.kmodeProgressText.textContent = t('kmodeMatchingProgress', { done, total, matched });
 }
 
@@ -4607,8 +5090,11 @@ async function runKModeLinkImport() {
     const res = await importFromSmartUrl(url, {
       country: settings.lang === 'id' ? 'ID' : 'US',
       signal: controller.signal,
-      onProgress: (p) => setKModeProgressUI(true, p),
+      onProgress: (p) => {
+        if (state.kmodeDraft.importAbort === controller) setKModeProgressUI(true, p);
+      },
     });
+    if (controller.signal.aborted) return;
 
     if (res.type === 'guide') {
       renderKModePlatformGuide(res);
@@ -4626,22 +5112,28 @@ async function runKModeLinkImport() {
       }
       const added = appendTracksToDraft(res.tracks, res.sourceTag);
       dom.kmodeLinkInput.value = '';
-      showToast(t('kmodeImportSuccess', { count: added || res.tracks.length }), 'success');
+      if (added > 0) showToast(t('kmodeImportSuccess', { count: added }), 'success');
+      else showToast(t('alreadyInPlaylist'), 'default');
     } else if (res.type === 'error' && res.reason === 'unsupported_url') {
       showToast(t('kmodeUnsupportedUrl'), 'warn');
     } else {
       showToast(t('kmodeImportNone'), 'warn');
     }
   } catch (err) {
-    showToast(err?.message || t('kmodeImportNone'), 'warn');
+    if (err?.name !== 'AbortError' && !controller.signal.aborted) {
+      showToast(translateError(err, 'kmodeImportNone'), 'warn');
+    }
   } finally {
-    dom.kmodeLinkSubmitBtn.disabled = false;
-    setKModeProgressUI(false);
-    state.kmodeDraft.importAbort = null;
+    if (state.kmodeDraft.importAbort === controller) {
+      dom.kmodeLinkSubmitBtn.disabled = false;
+      setKModeProgressUI(false);
+      state.kmodeDraft.importAbort = null;
+    }
   }
 }
 
-async function runKModeEntriesImport(entries, sourceTag = 'Custom List') {
+async function runKModeEntriesImport(entries, sourceTag = null) {
+  const tag = sourceTag || t('kmodeCustomList');
   if (!entries.length) {
     showToast(t('kmodeImportNone'), 'warn');
     return;
@@ -4657,18 +5149,24 @@ async function runKModeEntriesImport(entries, sourceTag = 'Custom List') {
     const res = await resolveEntriesToTracks(entries, {
       country: settings.lang === 'id' ? 'ID' : 'US',
       signal: controller.signal,
-      onProgress: (p) => setKModeProgressUI(true, p),
+      onProgress: (p) => {
+        if (state.kmodeDraft.importAbort === controller) setKModeProgressUI(true, p);
+      },
     });
+    if (controller.signal.aborted) return;
     if (res.tracks.length) {
-      const added = appendTracksToDraft(res.tracks, sourceTag);
-      showToast(t('kmodeImportSuccess', { count: added || res.tracks.length }), 'success');
+      const added = appendTracksToDraft(res.tracks, tag);
+      if (added > 0) showToast(t('kmodeImportSuccess', { count: added }), 'success');
+      else showToast(t('alreadyInPlaylist'), 'default');
     } else {
       showToast(t('kmodeImportNone'), 'warn');
     }
   } finally {
-    dom.kmodeImportTextBtn.disabled = false;
-    setKModeProgressUI(false);
-    state.kmodeDraft.importAbort = null;
+    if (state.kmodeDraft.importAbort === controller) {
+      dom.kmodeImportTextBtn.disabled = false;
+      setKModeProgressUI(false);
+      state.kmodeDraft.importAbort = null;
+    }
   }
 }
 
@@ -4676,38 +5174,44 @@ async function handleKModeFileUpload(file) {
   if (!file) return;
   const text = await file.text();
   const lower = file.name.toLowerCase();
+  const cleanFileName = file.name
+    .replace(/\.(kmode\.)?(csv|txt|m3u8?|tsv|json)$/i, '')
+    .replace(/[_-]+/g, ' ')
+    .trim();
 
-  // Suggest playlist name from filename if name input is blank
-  if (!dom.kmodeNameInput.value.trim()) {
-    const cleanFileName = file.name.replace(/\.(kmode\.)?(csv|txt|m3u8?|tsv|json)$/i, '').replace(/[_-]+/g, ' ').trim();
-    if (cleanFileName) {
-      dom.kmodeNameInput.value = cleanFileName.slice(0, 48);
-      state.kmodeDraft.name = dom.kmodeNameInput.value;
-    }
-  }
-
+  // Parse JSON first so embedded playlist metadata takes priority over filename
   if (lower.endsWith('.json')) {
     const parsed = parsePlaylistJson(text);
     if (parsed) {
-      if (parsed.name && !state.kmodeDraft.name) {
-        dom.kmodeNameInput.value = parsed.name;
-        state.kmodeDraft.name = parsed.name;
+      if (!dom.kmodeNameInput.value.trim()) {
+        const chosenName = (parsed.name || cleanFileName || '').slice(0, 48);
+        if (chosenName) {
+          dom.kmodeNameInput.value = chosenName;
+          state.kmodeDraft.name = chosenName;
+        }
       }
-      if (parsed.emoji) {
+      if (parsed.emoji && !state.kmodeDraft.emojiTouched) {
         state.kmodeDraft.emoji = parsed.emoji;
         renderKModeEmojiPicker();
       }
       const added = appendTracksToDraft(parsed.tracks, 'KMode JSON');
-      showToast(t('kmodeImportSuccess', { count: added || parsed.tracks.length }), 'success');
+      if (added > 0) showToast(t('kmodeImportSuccess', { count: added }), 'success');
+      else showToast(t('alreadyInPlaylist'), 'default');
       return;
     }
+  }
+
+  // Suggest playlist name from filename if name input is blank
+  if (!dom.kmodeNameInput.value.trim() && cleanFileName) {
+    dom.kmodeNameInput.value = cleanFileName.slice(0, 48);
+    state.kmodeDraft.name = dom.kmodeNameInput.value;
   }
 
   let entries = [];
   let sourceTag = 'File Import';
   if (lower.endsWith('.csv') || lower.endsWith('.tsv')) {
     entries = parseCsvTracks(text);
-    sourceTag = 'CSV Import';
+    sourceTag = t('kmodeCsvImport');
   } else if (lower.endsWith('.m3u') || lower.endsWith('.m3u8')) {
     entries = parseM3uTracks(text);
     sourceTag = 'M3U Import';
@@ -4730,7 +5234,7 @@ async function saveKModeDraft(andPlay = false) {
     return;
   }
 
-  const name = dom.kmodeNameInput.value.trim() || `KMode Mix #${kmodeLibrary.getAll().length + 1}`;
+  const name = dom.kmodeNameInput.value.trim() || t('kmodeMixNum', { n: kmodeLibrary.getAll().length + 1 });
   const saved = await kmodeLibrary.savePlaylist({
     id: state.kmodeDraft.id,
     name,
@@ -4783,6 +5287,7 @@ function resetAllFilters() {
   state.filters = { difficulty: 'all', region: 'all', genre: 'all', era: 'all', artist: 'all' };
   state.activeMix = null;
   state.customArtist = null;
+  state.savedUnlimitedRound = null;
   dom.customArtistBanner.classList.add('hidden');
   dom.diffPills.forEach((p) => p.classList.toggle('active', p.dataset.diff === 'all'));
   dom.quickMixRow.querySelectorAll('.mix-chip').forEach((c) => c.classList.remove('active'));
@@ -4809,6 +5314,7 @@ async function activateCustomArtist(query) {
     state.activeMix = null;
     state.recentIds = [];
     state.nextPreloadedTrack = null;
+    state.savedUnlimitedRound = null;
     dom.quickMixRow.querySelectorAll('.mix-chip').forEach((c) => c.classList.remove('active'));
     dom.customArtistBannerText.textContent = t('artistCustomActive', { name: `${artistName} (${tracks.length})` });
     dom.customArtistBanner.classList.remove('hidden');
@@ -4817,7 +5323,13 @@ async function activateCustomArtist(query) {
 
     if (state.mode !== 'unlimited') {
       state.mode = 'unlimited';
-      dom.modeTabs.forEach((tab) => tab.classList.toggle('active', tab.dataset.mode === 'unlimited'));
+      state.prevTabIdx = 0;
+      dom.modeTabs.forEach((tab) => {
+        const isActive = tab.dataset.mode === 'unlimited';
+        tab.classList.toggle('active', isActive);
+        tab.setAttribute('aria-current', isActive ? 'page' : 'false');
+      });
+      navGlider?.measure();
       dom.filterSection.classList.remove('hidden');
     }
     showView('play');
@@ -4884,7 +5396,7 @@ function renderDailyLobby() {
   } else {
     dom.dailyCompleteBox.classList.add('hidden');
     dom.dailyStartActions.classList.remove('hidden');
-    dom.startDailyBtn.textContent = rec?.results?.length ? t('dailyResume') : t('dailyStart');
+    dom.startDailyBtn.textContent = rec?.results?.length || rec?.inProgress ? t('dailyResume') : t('dailyStart');
   }
   renderLeaderboard();
 }
@@ -4914,6 +5426,7 @@ function launchDailySet(dateKey, isArchive = false) {
   state.dailyDateKey = dateKey;
   state.dailyTracks = getDaily5Tracks(CATALOG, dateKey);
 
+  let savedInProgress = null;
   if (!isArchive) {
     const existing = loadDailyRecord(dateKey);
     if (existing?.completed) {
@@ -4923,6 +5436,9 @@ function launchDailySet(dateKey, isArchive = false) {
     }
     state.dailyResults = existing?.results ? [...existing.results] : [];
     state.dailyRoundIdx = state.dailyResults.length;
+    if (existing?.inProgress && existing.inProgress.roundIdx === state.dailyRoundIdx) {
+      savedInProgress = existing.inProgress;
+    }
   } else {
     state.dailyResults = [];
     state.dailyRoundIdx = 0;
@@ -4932,7 +5448,17 @@ function launchDailySet(dateKey, isArchive = false) {
   dom.emptyPoolCard.classList.add('hidden');
   dom.gameConsole.classList.remove('hidden');
   showView('play');
-  beginRound(state.dailyTracks[state.dailyRoundIdx], { autoPlay: false });
+  updateHud(true);
+  if (savedInProgress) {
+    state.attempts = Array.isArray(savedInProgress.attempts) ? [...savedInProgress.attempts] : [];
+    beginRound(state.dailyTracks[state.dailyRoundIdx], {
+      autoPlay: false,
+      resetAttempts: false,
+      restoreStageIndex: Number.isInteger(savedInProgress.stageIndex) ? savedInProgress.stageIndex : 0,
+    });
+  } else {
+    beginRound(state.dailyTracks[state.dailyRoundIdx], { autoPlay: false });
+  }
 }
 
 function renderArchiveGrid() {
@@ -5002,11 +5528,14 @@ function startSurvivalRun() {
   state.survivalStreak = 0;
   state.survivalHistory = [];
   state.survivalUsedIds.clear();
+  state.survivalNextPreloadedTrack = null;
   dom.filterSection.classList.add('hidden');
   dom.emptyPoolCard.classList.add('hidden');
   dom.gameConsole.classList.remove('hidden');
   showView('play');
-  beginRound(pickSurvivalTrack(), { autoPlay: false });
+  updateHud(true);
+  const firstTrack = pickSurvivalTrack();
+  if (firstTrack) beginRound(firstTrack, { autoPlay: false });
 }
 
 function renderPartySetup() {
@@ -5016,11 +5545,12 @@ function renderPartySetup() {
 
   dom.partyPlayersInputs.innerHTML = '';
   state.partyPlayers.forEach((p, idx) => {
+    const defaultLabel = t('playerN', { n: idx + 1 });
     const row = document.createElement('div');
     row.className = 'party-player-input-row';
     row.innerHTML = `
       <span class="party-color-dot" style="background:${p.color}"></span>
-      <input type="text" maxlength="18" value="${escapeHtml(p.name)}" data-pidx="${idx}">
+      <input type="text" maxlength="18" value="${escapeHtml(p.name)}" placeholder="${escapeHtml(defaultLabel)}" aria-label="${escapeHtml(defaultLabel)}" data-pidx="${idx}">
       ${state.partyPlayers.length > 2 ? `<button type="button" class="icon-btn" data-remove="${idx}" aria-label="Remove">&times;</button>` : ''}
     `;
     row.querySelector('input').addEventListener('input', (e) => {
@@ -5042,7 +5572,7 @@ function startPartyGame() {
   audioEngine.playSfx('tick');
   state.mode = 'party';
   state.partyPlayers.forEach((p, i) => {
-    p.name = p.name.trim() || `Player ${i + 1}`;
+    p.name = p.name.trim() || t('playerN', { n: i + 1 });
     p.score = 0;
     p.wins = 0;
   });
@@ -5050,6 +5580,7 @@ function startPartyGame() {
   state.partyTurnIndex = 0;
   state.partyTotalTurns = state.partyPlayers.length * state.partyRoundsPerPlayer;
   state.partyUsedIds.clear();
+  state.partyNextPreloadedTrack = null;
   renderPartyGate();
 }
 
@@ -5086,6 +5617,20 @@ function renderPartyPodium() {
 // Autocomplete Search (Dual Curated + Live Apple Music + Upward Flip)
 // ============================================================================
 
+function scoreSearchMatch(track, nq) {
+  const nt = normalizeText(track.title);
+  const na = normalizeText(track.artist);
+  if (nt === nq) return 120;
+  if (nt.startsWith(nq)) return 95;
+  if (na.startsWith(nq)) return 75;
+  if (nt.includes(nq)) return 65;
+  if (na.includes(nq)) return 50;
+  const combined = `${nt} ${na}`;
+  const tokens = nq.split(' ').filter(Boolean);
+  if (tokens.length && tokens.every((w) => combined.includes(w))) return 40;
+  return 0;
+}
+
 function searchLocalCatalog(query) {
   const nq = normalizeText(query);
   if (!nq) return [];
@@ -5102,16 +5647,7 @@ function searchLocalCatalog(query) {
   for (const s of source) {
     const sig = `${normalizeText(s.title)}::${normalizeText(s.artist)}`;
     if (seen.has(sig)) continue;
-    const nt = normalizeText(s.title);
-    const na = normalizeText(s.artist);
-    const combined = `${nt} ${na}`;
-    let rank = 0;
-    if (nt === nq) rank = 120;
-    else if (nt.startsWith(nq)) rank = 95;
-    else if (na.startsWith(nq)) rank = 75;
-    else if (nt.includes(nq)) rank = 65;
-    else if (na.includes(nq)) rank = 50;
-    else if (nq.split(' ').every((w) => combined.includes(w))) rank = 40;
+    const rank = scoreSearchMatch(s, nq);
     if (rank > 0) {
       seen.add(sig);
       scored.push({ track: s, rank });
@@ -5121,9 +5657,22 @@ function searchLocalCatalog(query) {
   return scored.slice(0, 8).map((x) => x.track);
 }
 
+function positionSuggestionsDropdown() {
+  if (!dom.guessInput || !dom.suggestionsList) return;
+  const rect = dom.guessInput.getBoundingClientRect();
+  const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+  const spaceBelow = Math.max(0, vh - rect.bottom - 14);
+  const spaceAbove = Math.max(0, rect.top - 14);
+  const openUp = spaceBelow < 250 && spaceAbove > spaceBelow;
+  dom.suggestionsList.classList.toggle('open-up', openUp);
+  const maxH = Math.max(120, Math.min(280, Math.floor(openUp ? spaceAbove : spaceBelow)));
+  dom.suggestionsList.style.setProperty('--sug-max-h', `${maxH}px`);
+}
+
 function handleSearchInput() {
   const val = dom.guessInput.value;
   const trimmed = val.trim();
+  dom.searchInputBox?.classList.toggle('has-value', val.length > 0);
   dom.clearSearchBtn.classList.toggle('hidden', !val.length);
   state.selectedTrack = null;
   dom.submitGuessBtn.disabled = trimmed.length < 2 || state.buzzCooldownEnd > Date.now();
@@ -5136,7 +5685,11 @@ function handleSearchInput() {
     }, 2400);
   }
 
+  if (state.searchTimer) clearTimeout(state.searchTimer);
+  if (state.searchAbort) state.searchAbort.abort();
+
   if (trimmed.length < 2) {
+    state.suggestions = [];
     hideSuggestions();
     return;
   }
@@ -5146,8 +5699,6 @@ function handleSearchInput() {
   state.highlightedIdx = local.length ? 0 : -1;
   renderSuggestions(local, true);
 
-  if (state.searchTimer) clearTimeout(state.searchTimer);
-  if (state.searchAbort) state.searchAbort.abort();
   state.searchTimer = setTimeout(async () => {
     const controller = new AbortController();
     state.searchAbort = controller;
@@ -5157,26 +5708,52 @@ function handleSearchInput() {
       signal: controller.signal,
     });
     if (dom.guessInput.value.trim() !== trimmed) return;
-    const merged = [...local];
-    const seen = new Set(merged.map((m) => `${normalizeText(m.title)}::${normalizeText(m.artist)}`));
-    for (const item of live) {
+
+    const nq = normalizeText(trimmed);
+    const mergedScored = [];
+    const seen = new Set();
+    const pushItem = (item, localBoost = 0) => {
       const sig = `${normalizeText(item.title)}::${normalizeText(item.artist)}`;
-      if (!seen.has(sig)) {
-        seen.add(sig);
-        merged.push(item);
-      }
-      if (merged.length >= 12) break;
-    }
+      if (seen.has(sig)) return;
+      seen.add(sig);
+      const baseRank = scoreSearchMatch(item, nq);
+      mergedScored.push({ track: item, rank: baseRank + localBoost });
+    };
+    local.forEach((item) => pushItem(item, 4));
+    live.forEach((item) => pushItem(item, 0));
+    mergedScored.sort((a, b) => b.rank - a.rank);
+
+    const merged = mergedScored.slice(0, 12).map((x) => x.track);
     state.suggestions = merged;
-    if (state.highlightedIdx >= merged.length) state.highlightedIdx = merged.length ? 0 : -1;
+    if (merged.length === 0) {
+      state.highlightedIdx = -1;
+    } else if (state.highlightedIdx < 0 || state.highlightedIdx >= merged.length) {
+      state.highlightedIdx = 0;
+    }
     renderSuggestions(merged, false);
   }, 240);
 }
 
+function updateHighlightedSuggestion() {
+  const items = dom.suggestionsList.querySelectorAll('.suggestion-item');
+  items.forEach((item, idx) => {
+    const active = idx === state.highlightedIdx;
+    item.classList.toggle('highlighted', active);
+    item.setAttribute('aria-selected', active ? 'true' : 'false');
+    if (active) {
+      item.scrollIntoView({ block: 'nearest' });
+    }
+  });
+  if (state.highlightedIdx >= 0 && state.highlightedIdx < items.length) {
+    dom.guessInput.setAttribute('aria-activedescendant', `sug-opt-${state.highlightedIdx}`);
+  } else {
+    dom.guessInput.removeAttribute('aria-activedescendant');
+  }
+}
+
 function renderSuggestions(list, stillFetchingLive = false) {
   dom.suggestionsList.innerHTML = '';
-  const rect = dom.guessInput.getBoundingClientRect();
-  dom.suggestionsList.classList.toggle('open-up', window.innerHeight - rect.bottom < 270);
+  positionSuggestionsDropdown();
 
   if (!list.length) {
     const li = document.createElement('li');
@@ -5184,13 +5761,18 @@ function renderSuggestions(list, stillFetchingLive = false) {
     li.textContent = stillFetchingLive ? t('searchingLive') : t('noMatches');
     dom.suggestionsList.appendChild(li);
     dom.suggestionsList.classList.remove('hidden');
+    dom.guessInput.setAttribute('aria-expanded', 'true');
+    dom.guessInput.removeAttribute('aria-activedescendant');
     return;
   }
 
   list.forEach((track, idx) => {
     const li = document.createElement('li');
-    li.className = `suggestion-item ${idx === state.highlightedIdx ? 'highlighted' : ''}`;
+    const isSel = idx === state.highlightedIdx;
+    li.id = `sug-opt-${idx}`;
+    li.className = `suggestion-item ${isSel ? 'highlighted' : ''}`;
     li.setAttribute('role', 'option');
+    li.setAttribute('aria-selected', isSel ? 'true' : 'false');
     li.innerHTML = `
       <div class="sug-main">
         <span class="sug-title">${escapeHtml(track.title)}</span>
@@ -5212,19 +5794,32 @@ function renderSuggestions(list, stillFetchingLive = false) {
     dom.suggestionsList.appendChild(li);
   }
   dom.suggestionsList.classList.remove('hidden');
+  dom.guessInput.setAttribute('aria-expanded', 'true');
+  if (state.highlightedIdx >= 0 && state.highlightedIdx < list.length) {
+    dom.guessInput.setAttribute('aria-activedescendant', `sug-opt-${state.highlightedIdx}`);
+  } else {
+    dom.guessInput.removeAttribute('aria-activedescendant');
+  }
 }
 
 function selectSuggestion(track) {
   state.selectedTrack = track;
+  state.suggestions = [];
   dom.guessInput.value = `${track.title} — ${track.artist}`;
+  dom.searchInputBox?.classList.add('has-value');
   dom.clearSearchBtn.classList.remove('hidden');
   dom.submitGuessBtn.disabled = state.buzzCooldownEnd > Date.now();
+  if (!dom.submitGuessBtn.disabled) {
+    triggerPopAnim(dom.submitGuessBtn, 'ready-pop');
+  }
   hideSuggestions();
   dom.guessInput.focus();
 }
 
 function hideSuggestions() {
   dom.suggestionsList.classList.add('hidden');
+  dom.guessInput?.setAttribute('aria-expanded', 'false');
+  dom.guessInput?.removeAttribute('aria-activedescendant');
   state.highlightedIdx = -1;
 }
 
@@ -5268,6 +5863,8 @@ async function checkIncomingHash() {
       startKModeSession(saved);
       return true;
     }
+    showToast(t('kmodeShareFailed'), 'warn');
+    return false;
   }
 
   const payload = decodeChallengeHash(window.location.hash);
@@ -5277,8 +5874,15 @@ async function checkIncomingHash() {
   if (!track) return false;
 
   state.challenge = payload;
+  state.savedUnlimitedRound = null;
   state.mode = 'unlimited';
-  dom.modeTabs.forEach((tab) => tab.classList.toggle('active', tab.dataset.mode === 'unlimited'));
+  state.prevTabIdx = 0;
+  dom.modeTabs.forEach((tab) => {
+    const isActive = tab.dataset.mode === 'unlimited';
+    tab.classList.toggle('active', isActive);
+    tab.setAttribute('aria-current', isActive ? 'page' : 'false');
+  });
+  navGlider?.measure();
   dom.filterSection.classList.add('hidden');
   dom.challengeBanner.classList.remove('hidden');
 
@@ -5339,7 +5943,8 @@ function renderStageToggles() {
       if (state.mode === 'unlimited' && state.roundStatus === 'playing') {
         const active = getActiveStageIndices();
         if (!active.includes(state.stageIndex)) {
-          state.stageIndex = active[0];
+          // Advance forward only (never jump backward to a shorter stage mid-round)
+          state.stageIndex = active.find((i) => i > state.stageIndex) ?? active[active.length - 1];
           updateStageReadout();
           updateTimelineMask(0);
           updateSkipButtonLabel();
@@ -5375,12 +5980,12 @@ function renderStatsModal() {
   dom.stageDistBars.innerHTML = '';
   STAGES.forEach((st, idx) => {
     const count = stats.stageWins[idx] || 0;
-    const pct = Math.round((count / maxWin) * 100);
+    const ratio = count ? Math.max(0.05, count / maxWin) : 0;
     const row = document.createElement('div');
     row.className = 'dist-row';
     row.innerHTML = `
       <span>${getStageLabel(idx)}</span>
-      <div class="dist-track"><div class="dist-fill" style="width:${count ? Math.max(5, pct) : 0}%"></div></div>
+      <div class="dist-track"><div class="dist-fill" style="transform:scaleX(${ratio.toFixed(3)})"></div></div>
       <span>${count}</span>
     `;
     dom.stageDistBars.appendChild(row);
@@ -5398,19 +6003,72 @@ function renderStatsModal() {
   });
 }
 
-function openModal(id) {
-  audioEngine.playSfx('tick');
+function getModalFocusables(modalEl) {
+  const dialog = modalEl?.querySelector('[role="dialog"]') || modalEl;
+  if (!dialog) return [];
+  return Array.from(
+    dialog.querySelectorAll(
+      'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )
+  ).filter((el) => el.getClientRects().length > 0 && !el.closest('.hidden'));
+}
+
+function openModal(id, focusEl = null) {
   const el = $(id);
   if (!el) return;
-  el.classList.remove('hidden');
+  const alreadyAnyOpen = document.querySelector('.modal-backdrop.is-open') !== null;
+  if (!alreadyAnyOpen && document.activeElement instanceof HTMLElement) {
+    state.lastModalTrigger = document.activeElement;
+  }
+  audioEngine.playSfx('tick');
+  el.removeAttribute('inert');
   el.setAttribute('aria-hidden', 'false');
+  el.classList.add('is-open');
+  document.body.classList.add('modal-open');
+
+  requestAnimationFrame(() => {
+    if (!el.classList.contains('is-open')) return;
+    if (focusEl && typeof focusEl.focus === 'function') {
+      focusEl.focus();
+      return;
+    }
+    const focusables = getModalFocusables(el);
+    if (focusables.length) focusables[0].focus();
+  });
 }
 
 function closeModal(id) {
   const el = $(id);
   if (!el) return;
-  el.classList.add('hidden');
+  const wasOpen = el.classList.contains('is-open');
+  if (id === 'kmodeEditorModal') {
+    if (state.kmodeDraft.importAbort) {
+      state.kmodeDraft.importAbort.abort();
+      state.kmodeDraft.importAbort = null;
+    }
+    if (state.kmodeDraft.searchAbort) {
+      state.kmodeDraft.searchAbort.abort();
+      state.kmodeDraft.searchAbort = null;
+    }
+    if (state.kmodeDraft.searchTimer) {
+      clearTimeout(state.kmodeDraft.searchTimer);
+      state.kmodeDraft.searchTimer = null;
+    }
+    setKModeProgressUI(false);
+  }
+  el.classList.remove('is-open');
   el.setAttribute('aria-hidden', 'true');
+  el.setAttribute('inert', '');
+
+  const stillOpen = document.querySelector('.modal-backdrop.is-open') !== null;
+  document.body.classList.toggle('modal-open', stillOpen);
+  if (wasOpen && !stillOpen && state.lastModalTrigger) {
+    const trigger = state.lastModalTrigger;
+    state.lastModalTrigger = null;
+    if (trigger.isConnected && typeof trigger.focus === 'function') {
+      requestAnimationFrame(() => trigger.focus());
+    }
+  }
 }
 
 // ============================================================================
@@ -5418,14 +6076,22 @@ function closeModal(id) {
 // ============================================================================
 
 function bindEvents() {
-  dom.brandBtn.addEventListener('click', () => switchMode('unlimited'));
+  dom.brandBtn.addEventListener('click', () => {
+    if (state.challenge) {
+      clearChallengeMode(true);
+      switchMode('unlimited', { forceReset: true });
+    } else {
+      switchMode('unlimited');
+    }
+  });
   dom.modeTabs.forEach((tab) => tab.addEventListener('click', () => switchMode(tab.dataset.mode)));
 
   dom.langToggleBtn.addEventListener('click', () => {
     settings.lang = settings.lang === 'id' ? 'en' : 'id';
     saveSettings(settings);
+    triggerCloudSync();
     audioEngine.playSfx('tick');
-    applySettingsToDom();
+    applySettingsToDom(true);
     if (state.track) updateHud();
   });
 
@@ -5459,6 +6125,7 @@ function bindEvents() {
       dom.quickMixRow.querySelectorAll('.mix-chip').forEach((c) => c.classList.remove('active'));
       state.filters.difficulty = pill.dataset.diff;
       state.customArtist = null;
+      state.savedUnlimitedRound = null;
       dom.customArtistBanner.classList.add('hidden');
       dom.diffPills.forEach((p) => p.classList.toggle('active', p === pill));
       state.nextPreloadedTrack = null;
@@ -5475,6 +6142,7 @@ function bindEvents() {
     state.filters.era = dom.eraFilter.value;
     state.filters.artist = dom.artistFilter.value;
     state.customArtist = null;
+    state.savedUnlimitedRound = null;
     dom.customArtistBanner.classList.add('hidden');
     state.nextPreloadedTrack = null;
     infinitePool.ensureForFilters(state.filters, 35).then((added) => {
@@ -5511,9 +6179,10 @@ function bindEvents() {
     audioEngine.playSfx('tick');
     resetAllFilters();
   });
-  dom.rerollBtn.addEventListener('click', () => {
+  dom.rerollBtn.addEventListener('click', (e) => {
+    if (e.detail > 0) e.currentTarget.blur();
     audioEngine.playSfx('tick');
-    state.nextPreloadedTrack = null;
+    state.savedUnlimitedRound = null;
     startUnlimitedRound(false);
   });
 
@@ -5521,8 +6190,7 @@ function bindEvents() {
   const openArtistModal = () => {
     dom.customArtistStatus.textContent = '';
     dom.customArtistInput.value = '';
-    openModal('customArtistModal');
-    setTimeout(() => dom.customArtistInput.focus(), 60);
+    openModal('customArtistModal', dom.customArtistInput);
   };
   dom.openCustomArtistBtn.addEventListener('click', openArtistModal);
   dom.emptyArtistBtn.addEventListener('click', openArtistModal);
@@ -5539,61 +6207,107 @@ function bindEvents() {
   });
   dom.clearCustomArtistBtn.addEventListener('click', () => {
     state.customArtist = null;
+    state.savedUnlimitedRound = null;
     dom.customArtistBanner.classList.add('hidden');
-    startUnlimitedRound(false);
+    if (state.mode === 'unlimited') startUnlimitedRound(false);
   });
   dom.exitChallengeBtn.addEventListener('click', () => {
     clearChallengeMode(true);
-    startUnlimitedRound(false);
+    state.savedUnlimitedRound = null;
+    if (state.mode === 'unlimited') startUnlimitedRound(false);
   });
 
   // Play & Playback Strip
-  dom.playDiscBtn.addEventListener('click', playCurrentClue);
-  dom.waveformTrack.addEventListener('click', () => {
-    if (state.roundStatus === 'playing') playCurrentClue();
-  });
-  dom.replayBtn.addEventListener('click', () => {
-    if (state.roundStatus === 'playing') {
-      audioEngine.stop();
-      playCurrentClue();
-    }
-  });
-  dom.cueModeToggleBtn.addEventListener('click', () => {
-    settings.cueMode = settings.cueMode === 'smart' ? 'start' : 'smart';
+  const setCueMode = (nextCue) => {
+    if (state.challenge) return;
+    if (nextCue !== 'smart' && nextCue !== 'start') return;
+    if (settings.cueMode === nextCue) return;
+    settings.cueMode = nextCue;
     saveSettings(settings);
+    triggerCloudSync();
     audioEngine.playSfx('tick');
     applySettingsToDom();
     if (state.loadedAudio) {
       applyWaveformPeaks(settings.cueMode === 'smart' ? state.loadedAudio.peaks15Smart : state.loadedAudio.peaks15Start);
     }
-    if (state.roundStatus === 'playing') {
-      audioEngine.stop();
+    if (state.roundStatus === 'playing' && audioEngine.isPlaying && audioEngine.playMode === 'clue') {
+      playCurrentClue({ forcePlay: true });
+    }
+  };
+  state.setCueMode = setCueMode;
+
+  dom.playDiscBtn.addEventListener('click', () => playCurrentClue());
+  dom.waveformTrack.addEventListener('click', (e) => {
+    if (state.roundStatus !== 'playing') return;
+    const rect = dom.waveformTrack.getBoundingClientRect();
+    const pct = rect.width > 0 ? Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100)) : 0;
+    const unlockedPct = stageEndPct(state.stageIndex);
+    if (pct <= unlockedPct && pct > 0.8) {
+      const seekSec = Math.max(0, progressPctToTime(pct));
+      playCurrentClue({ forcePlay: true, relativeOffsetSec: seekSec });
+    } else {
+      playCurrentClue({ forcePlay: true });
+    }
+  });
+  dom.waveformTrack.addEventListener('keydown', (e) => {
+    if (state.roundStatus !== 'playing') return;
+    if (e.key === 'Enter' || e.code === 'Space') {
+      e.preventDefault();
       playCurrentClue();
     }
   });
+  dom.replayBtn.addEventListener('click', (e) => {
+    if (e.detail > 0) e.currentTarget.blur();
+    if (state.roundStatus === 'playing') {
+      playCurrentClue({ forcePlay: true });
+    }
+  });
+  dom.cueModeToggleBtn.addEventListener('click', (e) => {
+    if (e.detail > 0) e.currentTarget.blur();
+    setCueMode(settings.cueMode === 'smart' ? 'start' : 'smart');
+  });
 
   let lastNonZeroVol = settings.volume || 0.82;
-  const updateVol = (v) => {
+  let volSaveTimer = null;
+  const updateVol = (v, immediateSave = false) => {
     const val = Math.max(0, Math.min(1, Number(v)));
     if (val > 0.02) lastNonZeroVol = val;
     settings.volume = val;
-    saveSettings(settings);
-    applySettingsToDom();
+    applyVolumeToDom();
+    clearTimeout(volSaveTimer);
+    if (immediateSave) {
+      saveSettings(settings);
+      triggerCloudSync();
+    } else {
+      volSaveTimer = setTimeout(() => {
+        saveSettings(settings);
+        triggerCloudSync();
+      }, 160);
+    }
   };
-  dom.quickVolumeSlider.addEventListener('input', (e) => updateVol(e.target.value));
-  dom.settingsVolumeSlider.addEventListener('input', (e) => updateVol(e.target.value));
-  dom.muteToggleBtn.addEventListener('click', () => updateVol(settings.volume > 0.01 ? 0 : lastNonZeroVol));
+  dom.quickVolumeSlider.addEventListener('input', (e) => updateVol(e.target.value, false));
+  dom.settingsVolumeSlider.addEventListener('input', (e) => updateVol(e.target.value, false));
+  dom.muteToggleBtn.addEventListener('click', (e) => {
+    if (e.detail > 0) e.currentTarget.blur();
+    updateVol(settings.volume > 0.01 ? 0 : lastNonZeroVol, true);
+  });
 
   // Search Input
   dom.guessInput.addEventListener('input', handleSearchInput);
   dom.guessInput.addEventListener('focus', () => {
     if (dom.guessInput.value.trim().length >= 2 && state.suggestions.length) {
+      positionSuggestionsDropdown();
       dom.suggestionsList.classList.remove('hidden');
+      dom.guessInput.setAttribute('aria-expanded', 'true');
     }
   });
   dom.clearSearchBtn.addEventListener('click', () => {
+    if (state.searchTimer) clearTimeout(state.searchTimer);
+    if (state.searchAbort) state.searchAbort.abort();
     dom.guessInput.value = '';
+    dom.searchInputBox?.classList.remove('has-value');
     state.selectedTrack = null;
+    state.suggestions = [];
     dom.clearSearchBtn.classList.add('hidden');
     dom.submitGuessBtn.disabled = true;
     hideSuggestions();
@@ -5604,13 +6318,18 @@ function bindEvents() {
     if (e.key === 'ArrowDown' && open) {
       e.preventDefault();
       state.highlightedIdx = (state.highlightedIdx + 1) % state.suggestions.length;
-      renderSuggestions(state.suggestions, false);
+      updateHighlightedSuggestion();
     } else if (e.key === 'ArrowUp' && open) {
       e.preventDefault();
       state.highlightedIdx = (state.highlightedIdx - 1 + state.suggestions.length) % state.suggestions.length;
-      renderSuggestions(state.suggestions, false);
+      updateHighlightedSuggestion();
     } else if (e.key === 'Escape') {
-      hideSuggestions();
+      e.stopPropagation();
+      if (!dom.suggestionsList.classList.contains('hidden')) {
+        hideSuggestions();
+      } else {
+        dom.guessInput.blur();
+      }
     } else if (e.key === 'Enter') {
       e.preventDefault();
       if (open && state.highlightedIdx >= 0 && !state.selectedTrack) {
@@ -5623,9 +6342,20 @@ function bindEvents() {
   document.addEventListener('click', (e) => {
     if (!e.target.closest('.search-wrap')) hideSuggestions();
   });
+  const repositionSuggestionsIfOpen = () => {
+    if (!dom.suggestionsList.classList.contains('hidden')) positionSuggestionsDropdown();
+  };
+  window.addEventListener('resize', repositionSuggestionsIfOpen, { passive: true });
+  window.visualViewport?.addEventListener('resize', repositionSuggestionsIfOpen, { passive: true });
 
-  dom.skipBtn.addEventListener('click', handleSkip);
-  dom.submitGuessBtn.addEventListener('click', handleSubmitGuess);
+  dom.skipBtn.addEventListener('click', (e) => {
+    if (e.detail > 0) e.currentTarget.blur();
+    handleSkip();
+  });
+  dom.submitGuessBtn.addEventListener('click', (e) => {
+    if (e.detail > 0) e.currentTarget.blur();
+    handleSubmitGuess();
+  });
 
   // Live Online Reactions
   dom.vsReactionBar.addEventListener('click', (e) => {
@@ -5650,13 +6380,67 @@ function bindEvents() {
     showView('versus');
   });
 
-  // Reveal Actions
+  // Reveal Actions (including pointer-drag & keyboard preview scrubber)
   dom.fullPreviewPlayBtn.addEventListener('click', () => toggleFullPreview(null));
-  dom.fullPreviewScrub.addEventListener('click', (e) => {
+  let isPreviewScrubbing = false;
+  let previewScrubSec = 0;
+  const updatePreviewScrubVisual = (clientX) => {
     const rect = dom.fullPreviewScrub.getBoundingClientRect();
-    const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    toggleFullPreview(frac * (state.loadedAudio?.duration || 30));
+    const frac = rect.width > 0 ? Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)) : 0;
+    const totalDur = state.loadedAudio?.duration || 30;
+    previewScrubSec = frac * totalDur;
+    state.previewPausedAtSec = previewScrubSec;
+    dom.fpProgressFill.style.transform = `scaleX(${frac.toFixed(4)})`;
+    dom.fpTimeLabel.textContent = `${formatClock(previewScrubSec)} / ${formatClock(totalDur)}`;
+    dom.fullPreviewScrub.setAttribute('aria-valuenow', String(Math.round(previewScrubSec)));
+  };
+  dom.fullPreviewScrub.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
+    isPreviewScrubbing = true;
+    if (audioEngine.isPlaying && audioEngine.playMode === 'preview') {
+      audioEngine.stop();
+      state.isFullPreviewPlaying = false;
+    }
+    dom.fullPreviewScrub.setPointerCapture?.(e.pointerId);
+    updatePreviewScrubVisual(e.clientX);
   });
+  dom.fullPreviewScrub.addEventListener('pointermove', (e) => {
+    if (!isPreviewScrubbing) return;
+    updatePreviewScrubVisual(e.clientX);
+  });
+  const finishPreviewScrub = (e) => {
+    if (!isPreviewScrubbing) return;
+    isPreviewScrubbing = false;
+    dom.fullPreviewScrub.releasePointerCapture?.(e.pointerId);
+    toggleFullPreview(previewScrubSec);
+  };
+  dom.fullPreviewScrub.addEventListener('pointerup', finishPreviewScrub);
+  dom.fullPreviewScrub.addEventListener('pointercancel', finishPreviewScrub);
+  dom.fullPreviewScrub.addEventListener('keydown', (e) => {
+    const totalDur = state.loadedAudio?.duration || 30;
+    const currentSec =
+      state.isFullPreviewPlaying && audioEngine.isPlaying
+        ? audioEngine.playOffsetSec + audioEngine.getElapsedSec()
+        : state.previewPausedAtSec || 0;
+    if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      toggleFullPreview(Math.min(totalDur - 0.5, currentSec + 3));
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      toggleFullPreview(Math.max(0, currentSec - 3));
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      toggleFullPreview(0);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      toggleFullPreview(Math.max(0, totalDur - 1));
+    } else if (e.code === 'Space' || e.key === 'Enter') {
+      e.preventDefault();
+      toggleFullPreview(null);
+    }
+  });
+
   dom.nextSongBtn.addEventListener('click', handleNextAction);
   dom.challengeFriendBtn.addEventListener('click', async () => {
     if (!state.track) return;
@@ -5684,7 +6468,7 @@ function bindEvents() {
         ? `KMode (${state.kmodeActivePlaylist.name})`
         : getDiffLabel(state.track.difficulty || 'medium');
     await copyText(
-      `KMusic · ${modeTag}\n${grid}  ${stageStr} · +${state.roundScore.toLocaleString()} ${t('pts')}\nStreak: ${activeStreak}`
+      `KMuzix · ${modeTag}\n${grid}  ${stageStr} · +${state.roundScore.toLocaleString()} ${t('pts')}\nStreak: ${activeStreak}`
     );
     showToast(t('copiedResult'), 'success');
   });
@@ -5706,6 +6490,7 @@ function bindEvents() {
       difficultyLabel: getDiffLabel(state.track?.difficulty || 'medium'),
       trackTitle: state.track?.title || '',
       trackArtist: state.track?.artist || '',
+      lang: settings.lang,
     });
     showToast(t('savedCard'), 'success');
   });
@@ -5894,9 +6679,9 @@ function bindEvents() {
   dom.dailyShareResultBtn.addEventListener('click', async () => {
     const rec = loadDailyRecord(state.dailyDateKey);
     if (!rec) return;
-    const icons = rec.results.map((r) => (r.won ? STAGES[r.stageIndex].emoji : '❌')).join('');
+    const icons = rec.results.map((r) => (r.won ? STAGES[r.stageIndex]?.emoji || '✅' : '❌')).join('');
     await copyText(
-      `KMusic Daily 5 (${rec.dateKey})\n${icons}  ${rec.results.filter((r) => r.won).length}/5 · ${rec.totalScore.toLocaleString()} / 6,000 pts`
+      `KMuzix Daily 5 (${rec.dateKey})\n${icons}  ${rec.results.filter((r) => r.won).length}/5 · ${rec.totalScore.toLocaleString()} / 6,000 ${t('pts')}`
     );
     showToast(t('copiedResult'), 'success');
   });
@@ -5907,6 +6692,7 @@ function bindEvents() {
       modeLabel: 'DAILY 5',
       won: true,
       dailySummary: { dateKey: rec.dateKey, totalScore: rec.totalScore, results: rec.results },
+      lang: settings.lang,
     });
     showToast(t('savedCard'), 'success');
   });
@@ -5932,7 +6718,12 @@ function bindEvents() {
   dom.addPartyPlayerBtn.addEventListener('click', () => {
     if (state.partyPlayers.length >= 8) return;
     const idx = state.partyPlayers.length;
-    state.partyPlayers.push({ name: `Player ${idx + 1}`, color: PARTY_COLORS[idx % PARTY_COLORS.length], score: 0, wins: 0 });
+    state.partyPlayers.push({
+      name: '',
+      color: PARTY_COLORS[idx % PARTY_COLORS.length],
+      score: 0,
+      wins: 0,
+    });
     renderPartySetup();
   });
   dom.partyRoundsSeg.addEventListener('click', (e) => {
@@ -5946,7 +6737,8 @@ function bindEvents() {
     audioEngine.playSfx('tick');
     dom.filterSection.classList.add('hidden');
     showView('play');
-    beginRound(pickPartyTrack(), { autoPlay: false });
+    const nextTrack = pickPartyTrack();
+    if (nextTrack) beginRound(nextTrack, { autoPlay: false });
   });
   dom.partyPlayAgainBtn.addEventListener('click', renderPartySetup);
 
@@ -5954,10 +6746,7 @@ function bindEvents() {
   dom.setCueSeg.addEventListener('click', (e) => {
     const btn = e.target.closest('.seg-btn');
     if (!btn) return;
-    settings.cueMode = btn.dataset.cue;
-    saveSettings(settings);
-    audioEngine.playSfx('tick');
-    applySettingsToDom();
+    state.setCueMode?.(btn.dataset.cue);
   });
   dom.setSpotlightSeg.addEventListener('click', (e) => {
     const btn = e.target.closest('.seg-btn');
@@ -6030,7 +6819,7 @@ function bindEvents() {
       updateRankPill();
       renderStatsModal();
       triggerCloudSync(true);
-      showToast('✓', 'success');
+      showToast(t('statsResetDone'), 'success');
     }
   });
 
@@ -6066,7 +6855,7 @@ function bindEvents() {
     const acc = total ? Math.round((won / total) * 100) : 0;
     const grade = dom.kmodeGradeBadge.textContent || 'A';
     await copyText(
-      `KMusic KMode · ${pl?.name || 'Playlist'}\nGrade ${grade} · ${won}/${total} (${acc}%) · ${state.kmodeScore.toLocaleString()} ${t('pts')}`
+      `KMuzix KMode · ${pl?.name || 'Playlist'}\nGrade ${grade} · ${won}/${total} (${acc}%) · ${state.kmodeScore.toLocaleString()} ${t('pts')}`
     );
     showToast(t('copiedResult'), 'success');
   });
@@ -6112,11 +6901,15 @@ function bindEvents() {
       const top15 = tracks.slice(0, 15);
       if (top15.length) {
         if (!dom.kmodeNameInput.value.trim() && artistName) {
-          dom.kmodeNameInput.value = `${artistName} Essentials`;
+          dom.kmodeNameInput.value = t('kmodeEssentials', { name: artistName });
           state.kmodeDraft.name = dom.kmodeNameInput.value;
         }
         const added = appendTracksToDraft(top15, 'KMode');
-        showToast(t('kmodeImportSuccess', { count: added || top15.length }), 'success');
+        if (added > 0) {
+          showToast(t('kmodeImportSuccess', { count: added }), 'success');
+        } else {
+          showToast(t('alreadyInPlaylist'), 'default');
+        }
         handleKModeStudioSearchInput();
       } else {
         showToast(t('kmodeImportNone'), 'warn');
@@ -6155,6 +6948,12 @@ function bindEvents() {
       const file = e.dataTransfer?.files?.[0];
       if (file) handleKModeFileUpload(file);
     });
+    dom.kmodeDropzone.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.code === 'Space') {
+        e.preventDefault();
+        dom.kmodeFileInput?.click();
+      }
+    });
   }
 
   dom.kmodeImportTextBtn?.addEventListener('click', async () => {
@@ -6164,15 +6963,27 @@ function bindEvents() {
     // Check if user pasted a KMode JSON directly
     const maybeJson = parsePlaylistJson(raw);
     if (maybeJson) {
+      if (!dom.kmodeNameInput.value.trim() && maybeJson.name) {
+        dom.kmodeNameInput.value = maybeJson.name;
+        state.kmodeDraft.name = maybeJson.name;
+      }
+      if (maybeJson.emoji) {
+        state.kmodeDraft.emoji = maybeJson.emoji;
+        renderKModeEmojiPicker();
+      }
       const added = appendTracksToDraft(maybeJson.tracks, 'KMode JSON');
       dom.kmodePasteArea.value = '';
-      showToast(t('kmodeImportSuccess', { count: added || maybeJson.tracks.length }), 'success');
+      if (added > 0) {
+        showToast(t('kmodeImportSuccess', { count: added }), 'success');
+      } else {
+        showToast(t('alreadyInPlaylist'), 'default');
+      }
       return;
     }
     const entries = parsePlainTextLines(raw);
     const hasSpotify = entries.some((en) => en.type === 'spotify_track');
     const hasYoutube = entries.some((en) => en.type === 'youtube_video');
-    const sourceTag = hasSpotify ? 'Spotify' : hasYoutube ? 'YouTube' : 'Custom List';
+    const sourceTag = hasSpotify ? 'Spotify' : hasYoutube ? 'YouTube' : t('kmodeCustomList');
     await runKModeEntriesImport(entries, sourceTag);
     dom.kmodePasteArea.value = '';
   });
@@ -6290,56 +7101,74 @@ function bindEvents() {
     else renderRankedHistory();
   });
 
-  // Global Keyboard Flow: Space = Play, R = Replay, S = Skip, Any Letter = Auto-Focus Search!
+  // Global Keyboard Flow: Modal Escape & Focus Trap, Space = Play, R = Replay, S = Skip, / = Focus Search
   document.addEventListener('keydown', (e) => {
-    const tag = document.activeElement?.tagName;
-    const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+    const openModals = Array.from(document.querySelectorAll('.modal-backdrop.is-open'));
 
-    if (e.key === 'Escape') {
-      closeModal('filterModal');
-      closeModal('settingsBackdrop');
-      closeModal('customArtistModal');
-      closeModal('kmodeEditorModal');
-      closeModal('accountModal');
-      closeModal('statsModal');
-      closeModal('helpModal');
+    if (e.key === 'Escape' && openModals.length > 0) {
+      e.preventDefault();
+      openModals.forEach((m) => closeModal(m.id));
       return;
     }
 
-    const anyModalOpen = Array.from(document.querySelectorAll('.modal-backdrop')).some(
-      (m) => !m.classList.contains('hidden')
-    );
-    if (anyModalOpen || isTyping || e.ctrlKey || e.metaKey || e.altKey) return;
-
-    if (!dom.playView.classList.contains('hidden')) {
-      if (e.code === 'Space') {
-        e.preventDefault();
-        if (state.roundStatus === 'playing') playCurrentClue();
-        else if (state.roundStatus === 'won' || state.roundStatus === 'lost') toggleFullPreview(null);
-      } else if ((e.key === 'r' || e.key === 'R') && state.roundStatus === 'playing') {
-        e.preventDefault();
-        audioEngine.stop();
-        playCurrentClue();
-      } else if ((e.key === 's' || e.key === 'S') && state.roundStatus === 'playing') {
-        e.preventDefault();
-        handleSkip();
-      } else if (e.key === 'Enter' && (state.roundStatus === 'won' || state.roundStatus === 'lost')) {
-        if (!dom.nextSongBtn.disabled) {
+    if (e.key === 'Tab' && openModals.length > 0) {
+      const topModal = openModals[openModals.length - 1];
+      const focusables = getModalFocusables(topModal);
+      if (focusables.length > 0) {
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey) {
+          if (document.activeElement === first || !topModal.contains(document.activeElement)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (document.activeElement === last || !topModal.contains(document.activeElement)) {
           e.preventDefault();
-          handleNextAction();
+          first.focus();
         }
-      } else if (e.key === '/' && state.roundStatus === 'playing' && !dom.guessArea.classList.contains('hidden')) {
-        e.preventDefault();
-        dom.guessInput.focus();
-      } else if (
-        state.roundStatus === 'playing' &&
-        e.key.length === 1 &&
-        /[a-zA-Z0-9]/.test(e.key) &&
-        !dom.guessArea.classList.contains('hidden')
-      ) {
-        // Ultra-fluid zero-click typing directly into search
-        dom.guessInput.focus();
       }
+      return;
+    }
+
+    const activeEl = document.activeElement;
+    const tag = activeEl?.tagName;
+    const isTyping =
+      tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(activeEl?.isContentEditable);
+
+    if (openModals.length > 0 || isTyping || e.ctrlKey || e.metaKey || e.altKey) return;
+
+    const inPlayConsole =
+      !dom.playView.classList.contains('hidden') &&
+      dom.vsOverlay.classList.contains('hidden') &&
+      !dom.gameConsole.classList.contains('hidden');
+    if (!inPlayConsole) return;
+
+    const onOtherInteractive =
+      ['BUTTON', 'A', 'SUMMARY'].includes(tag) &&
+      activeEl !== dom.playDiscBtn &&
+      activeEl !== dom.nextSongBtn &&
+      activeEl !== dom.waveformTrack;
+
+    if (e.code === 'Space') {
+      if (onOtherInteractive) return;
+      e.preventDefault();
+      if (state.roundStatus === 'playing') playCurrentClue();
+      else if (state.roundStatus === 'won' || state.roundStatus === 'lost') toggleFullPreview(null);
+    } else if ((e.key === 'r' || e.key === 'R') && state.roundStatus === 'playing') {
+      e.preventDefault();
+      playCurrentClue({ forcePlay: true });
+    } else if ((e.key === 's' || e.key === 'S') && state.roundStatus === 'playing') {
+      e.preventDefault();
+      handleSkip();
+    } else if (e.key === 'Enter' && (state.roundStatus === 'won' || state.roundStatus === 'lost')) {
+      if (onOtherInteractive) return;
+      if (!dom.nextSongBtn.disabled) {
+        e.preventDefault();
+        handleNextAction();
+      }
+    } else if (e.key === '/' && state.roundStatus === 'playing' && !dom.guessArea.classList.contains('hidden')) {
+      e.preventDefault();
+      dom.guessInput.focus();
     }
   });
 
@@ -6360,14 +7189,22 @@ async function init() {
 
   initMotionEngine();
   renderProfilePicker();
-  applySettingsToDom();
+  applySettingsToDom(true);
   updateDailyNavDot();
   setupOnlineRoomCallbacks();
   bindEvents();
   startVisualLoop();
 
+  let lastDailyKey = getUtcDateKey();
   setInterval(() => {
-    if (!dom.dailyIntroView.classList.contains('hidden')) {
+    const curKey = getUtcDateKey();
+    if (curKey !== lastDailyKey) {
+      lastDailyKey = curKey;
+      updateDailyNavDot();
+      if (!dom.dailyIntroView.classList.contains('hidden')) {
+        renderDailyLobby();
+      }
+    } else if (!dom.dailyIntroView.classList.contains('hidden')) {
       dom.dailyCountdown.textContent = getDailyCountdown();
     }
   }, 1000);

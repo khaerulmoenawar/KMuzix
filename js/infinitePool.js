@@ -1,11 +1,11 @@
-// SongPulse Infinite Live Music Engine (Thousands -> Tens of Thousands -> Unlimited Real Studio Tracks)
+// KMuzix Infinite Live Music Engine (Thousands -> Tens of Thousands -> Unlimited Real Studio Tracks)
 // Zero API keys, zero backend: streams clean studio tracks from Apple Music Search & Live Top Charts,
 // strictly filters out covers/karaoke/remixes, deduplicates globally, and persists in IndexedDB.
 
 import { CATALOG } from './catalog.js';
 import { normalizeText } from './scoring.js';
 
-const DB_NAME = 'songpulse_infinite_catalog_v1';
+const DB_NAME = 'kmuzix_infinite_catalog_v1';
 const DB_VERSION = 1;
 const STORE_TRACKS = 'tracks';
 const STORE_META = 'meta';
@@ -96,7 +96,7 @@ const SEEDS = [
     'Khalid', 'Usher', 'Alicia Keys', 'Ne-Yo', 'Chris Brown', 'Miguel', 'H.E.R.',
     'Brent Faiyaz', 'Kehlani', 'Jhene Aiko', 'Victoria Monet', 'Tyla', 'Amy Winehouse',
     'Lauryn Hill', 'Marvin Gaye', 'Aretha Franklin', 'Erykah Badu', 'Anderson .Paak',
-    'Silk Sonic', 'Beyonce', 'The Isley Brothers', 'Sade', 'SnoH Aalegra',
+    'Silk Sonic', 'The Isley Brothers', 'Sade', 'SnoH Aalegra',
   ].map((term) => ({ term, region: 'global', country: 'US', genreHint: 'rnb', kind: 'artist' })),
 
   // ---- GLOBAL ELECTRONIC & DANCE ----
@@ -517,28 +517,42 @@ class InfinitePoolManager {
   }
 
   async expandBatches(batchCount = 3, filters = {}) {
+    if (this.isFetching && this._activeFetchPromise) {
+      // Wait for current hydration batch to finish, then satisfy filter-specific request if still needed
+      await this._activeFetchPromise.catch(() => {});
+    }
     if (this.isFetching) return 0;
+
     this.isFetching = true;
     this._emit();
 
     let totalAdded = 0;
-    try {
-      const seeds = this._pickSeedsForFilters(filters, batchCount);
-      for (const seed of seeds) {
-        if (Date.now() < this.rateLimitedUntil) break;
-        const added = await this._fetchSeed(seed);
-        totalAdded += added;
+    const run = (async () => {
+      try {
+        const seeds = this._pickSeedsForFilters(filters, batchCount);
+        for (const seed of seeds) {
+          if (Date.now() < this.rateLimitedUntil) break;
+          const added = await this._fetchSeed(seed);
+          totalAdded += added;
+        }
+      } finally {
+        this.isFetching = false;
+        this._activeFetchPromise = null;
+        this._emit();
       }
-    } finally {
-      this.isFetching = false;
-      this._emit();
-    }
-    return totalAdded;
+      return totalAdded;
+    })();
+
+    this._activeFetchPromise = run;
+    return run;
   }
 
   async ensureForFilters(filters = {}, minCount = 35) {
-    const current = this.getFiltered(filters);
-    if (current.length >= minCount) return 0;
+    if (this.getFiltered(filters).length >= minCount) return 0;
+    if (this.isFetching && this._activeFetchPromise) {
+      await this._activeFetchPromise.catch(() => {});
+      if (this.getFiltered(filters).length >= minCount) return 0;
+    }
     return this.expandBatches(3, filters);
   }
 }

@@ -567,7 +567,8 @@ export function attach3dTilt(el, maxDeg = 10) {
     const r = el.getBoundingClientRect();
     const nx = ((e.clientX - r.left) / r.width - 0.5) * 2;
     const ny = ((e.clientY - r.top) / r.height - 0.5) * 2;
-    el.style.transform = `perspective(700px) rotateY(${(nx * maxDeg).toFixed(2)}deg) rotateX(${(-ny * maxDeg).toFixed(2)}deg) scale3d(1.03, 1.03, 1)`;
+    const shiftX = el.classList.contains('show-vinyl') ? (window.innerWidth <= 720 ? '-12px' : '-15px') : '0px';
+    el.style.transform = `translate3d(${shiftX}, 0, 0) perspective(700px) rotateY(${(nx * maxDeg).toFixed(2)}deg) rotateX(${(-ny * maxDeg).toFixed(2)}deg) scale3d(1.03, 1.03, 1)`;
   });
   el.addEventListener('pointerleave', () => {
     el.style.transform = '';

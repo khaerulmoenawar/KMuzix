@@ -13,10 +13,13 @@
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%230d0d11'/%3E%3Ccircle cx='32' cy='32' r='22' fill='none' stroke='%23fa2d55' stroke-width='2.6' opacity='0.36'/%3E%3Crect x='18' y='26' width='4.5' height='12' rx='2.25' fill='%23fa2d55'/%3E%3Crect x='25.5' y='17' width='4.5' height='30' rx='2.25' fill='%23fa2d55'/%3E%3Crect x='33.5' y='22' width='4.5' height='20' rx='2.25' fill='%23ffffff'/%3E%3Crect x='41.5' y='28' width='4.5' height='8' rx='2.25' fill='%23fa2d55'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
+  <a href="#mainStage" class="skip-link">Skip to game</a>
+  <h1 class="sr-only">KMuzix — Guess the Song from 0.1s</h1>
+
   <div class="ambient-layer" aria-hidden="true">
     <div id="ambientOrbA" class="ambient-orb orb-a"></div>
     <div id="ambientOrbB" class="ambient-orb orb-b"></div>
@@ -37,12 +40,12 @@
           <span class="brand-bars" aria-hidden="true">
             <i></i><i></i><i></i><i></i>
           </span>
-          <span class="brand-word">K<strong>Music</strong></span>
+          <span class="brand-word">K<strong>Muzix</strong></span>
         </button>
       </div>
 
       <nav id="modeNav" class="mode-nav" aria-label="Game modes">
-        <button id="navUnlimited" class="mode-tab active" data-mode="unlimited" type="button">
+        <button id="navUnlimited" class="mode-tab active" data-mode="unlimited" type="button" aria-current="page">
           <span data-i18n="navUnlimited">Bebas</span>
         </button>
         <button id="navDaily5" class="mode-tab" data-mode="daily" type="button">
@@ -66,14 +69,14 @@
       </nav>
 
       <div class="header-right">
-        <button id="accountHeaderBtn" class="account-pill-btn" type="button" title="Account">
+        <button id="accountHeaderBtn" class="account-pill-btn" type="button" aria-label="Account" title="Account">
           <span id="accHeaderDot" class="acc-sync-dot hidden" aria-hidden="true"></span>
           <span id="accHeaderAvatar" class="acc-header-avatar" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
           </span>
           <span id="accHeaderLabel" class="acc-header-label" data-i18n="accLoginBtn">Masuk</span>
         </button>
-        <button id="langToggleBtn" class="icon-btn lang-btn" type="button" title="Switch language">
+        <button id="langToggleBtn" class="icon-btn lang-btn" type="button" aria-label="Switch language" title="Switch language">
           <span id="langBadge">EN</span>
         </button>
         <button id="statsBtn" class="icon-btn" type="button" aria-label="Statistics" title="Stats">
@@ -88,7 +91,7 @@
       </div>
     </header>
 
-    <main class="main-stage">
+    <main id="mainStage" class="main-stage">
       <div id="challengeBanner" class="context-banner hidden">
         <span class="banner-icon" aria-hidden="true">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></svg>
@@ -112,10 +115,10 @@
             <span id="dailyDateTag" class="mono-tag">UTC</span>
             <span class="countdown-chip">
               <span data-i18n="dailyResetsIn">Reset dalam</span>
-              <strong id="dailyCountdown">--:--:--</strong>
+              <strong id="dailyCountdown" class="mono">--:--:--</strong>
             </span>
           </div>
-          <h1 class="panel-title" data-i18n="dailyTitle">Harian 5</h1>
+          <h2 class="panel-title" data-i18n="dailyTitle">Harian 5</h2>
           <p class="panel-subtitle" data-i18n="dailySubtitle">5 lagu yang sama buat semua pemain tiap hari, makin susah tiap ronde.</p>
 
           <div id="dailyLobbySlots" class="daily-slots-row"></div>
@@ -134,7 +137,7 @@
           <div id="dailyCompleteBox" class="daily-complete-box hidden">
             <div id="dailyBreakdownList" class="breakdown-list"></div>
             <div id="dailyNickRow" class="nick-save-row">
-              <input id="dailyNickInput" type="text" maxlength="22" autocomplete="off" data-i18n-placeholder="dailyNickPlaceholder" placeholder="Nama kamu...">
+              <input id="dailyNickInput" type="text" maxlength="22" autocomplete="off" aria-label="Your name" data-i18n-placeholder="dailyNickPlaceholder" placeholder="Nama kamu...">
               <button id="dailySaveNickBtn" class="btn btn-primary" type="button" data-i18n="dailySaveNick">Simpan skor</button>
             </div>
             <div class="action-row">
@@ -150,7 +153,7 @@
           </div>
 
           <div id="dailyLeaderboardWrap" class="leaderboard-wrap hidden">
-            <h2 class="section-mini-title" data-i18n="dailyLeaderboardTitle">Skor Lokal</h2>
+            <h3 class="section-mini-title" data-i18n="dailyLeaderboardTitle">Skor Lokal</h3>
             <ol id="dailyLeaderboardList" class="leaderboard-list"></ol>
           </div>
         </div>
@@ -162,7 +165,7 @@
           <div class="panel-eyebrow">
             <span class="mono-tag" data-i18n="eyebrowArchive">ARSIP HARIAN</span>
           </div>
-          <h1 class="panel-title" data-i18n="archiveTitle">Arsip</h1>
+          <h2 class="panel-title" data-i18n="archiveTitle">Arsip</h2>
           <p class="panel-subtitle" data-i18n="archiveSubtitle">Main ulang Harian 5 hari-hari sebelumnya tanpa mengubah streak.</p>
           <div id="archiveGrid" class="archive-grid"></div>
         </div>
@@ -174,7 +177,7 @@
           <div class="panel-eyebrow">
             <span class="mono-tag" data-i18n="eyebrowSurvival">3 NYAWA · SURVIVAL</span>
           </div>
-          <h1 id="survivalHeading" class="panel-title" data-i18n="survivalTitle">Survival</h1>
+          <h2 id="survivalHeading" class="panel-title" data-i18n="survivalTitle">Survival</h2>
           <p id="survivalDesc" class="panel-subtitle" data-i18n="survivalSubtitle">3 nyawa, lagunya makin sulit. Jaga streak buat bonus skor.</p>
 
           <div id="survivalStatsStrip" class="daily-meta-strip">
@@ -206,9 +209,9 @@
           <div id="kmodeHubBox" class="kmode-hub-box">
             <div class="panel-eyebrow">
               <span class="mono-tag kmode-tag" data-i18n="eyebrowKMode">KMODE · PLAYLIST</span>
-              <span id="kmodeVaultCount" class="rank-pill mono">0 Playlists</span>
+              <span id="kmodeVaultCount" class="rank-pill mono">0 Playlist</span>
             </div>
-            <h1 class="panel-title" data-i18n="kmodeTitle">KMode</h1>
+            <h2 class="panel-title" data-i18n="kmodeTitle">KMode</h2>
             <p class="panel-subtitle" data-i18n="kmodeSubtitle">Main tebak lagu pakai playlist kamu sendiri. Cari di sini atau import dari Spotify, Apple Music, YouTube, Deezer, dan CSV.</p>
 
             <div class="kmode-top-controls">
@@ -224,39 +227,39 @@
               <div class="kmode-empty-icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
               </div>
-              <h2 data-i18n="kmodeEmptyTitle">Belum ada playlist</h2>
+              <h3 data-i18n="kmodeEmptyTitle">Belum ada playlist</h3>
               <p data-i18n="kmodeEmptyDesc">Buat playlist sendiri, import link atau file, atau langsung coba pilihan di bawah.</p>
             </div>
 
             <div id="kmodeListSection" class="kmode-section hidden">
               <div class="kmode-section-head">
-                <h2 class="section-mini-title" data-i18n="kmodeMyPlaylists">Playlist Kamu</h2>
+                <h3 class="section-mini-title" data-i18n="kmodeMyPlaylists">Playlist Kamu</h3>
               </div>
               <div id="kmodePlaylistGrid" class="kmode-playlist-grid"></div>
             </div>
 
             <div class="kmode-section kmode-starters-wrap">
-              <h2 class="section-mini-title" data-i18n="kmodeStartersTitle">Mulai dari pilihan kami</h2>
+              <h3 class="section-mini-title" data-i18n="kmodeStartersTitle">Mulai dari pilihan kami</h3>
               <div id="kmodeStartersGrid" class="kmode-starters-grid">
                 <button type="button" class="kmode-starter-chip" data-starter="indo">
-                  <span class="starter-em">🌙</span>
+                  <span class="starter-em" aria-hidden="true">🌙</span>
                   <div>
                     <strong data-i18n="kmodeStarterIndo">Indo Nostalgia</strong>
-                    <span class="mono">20 lagu</span>
+                    <span class="mono" data-i18n="songs20">20 lagu</span>
                   </div>
                 </button>
                 <button type="button" class="kmode-starter-chip" data-starter="global">
-                  <span class="starter-em">🔥</span>
+                  <span class="starter-em" aria-hidden="true">🔥</span>
                   <div>
                     <strong data-i18n="kmodeStarterGlobal">Hits Global Ikonik</strong>
-                    <span class="mono">20 lagu</span>
+                    <span class="mono" data-i18n="songs20">20 lagu</span>
                   </div>
                 </button>
                 <button type="button" class="kmode-starter-chip" data-starter="kpopjpop">
-                  <span class="starter-em">⚡</span>
+                  <span class="starter-em" aria-hidden="true">⚡</span>
                   <div>
                     <strong data-i18n="kmodeStarterKpopJpop">K-Pop &amp; Anime</strong>
-                    <span class="mono">20 lagu</span>
+                    <span class="mono" data-i18n="songs20">20 lagu</span>
                   </div>
                 </button>
               </div>
@@ -305,7 +308,7 @@
               <span class="mono-tag" data-i18n="eyebrowVersus">MULTIPLAYER</span>
               <span id="vsRankPill" class="rank-pill mono">◆ Silver III · 1,000 ELO</span>
             </div>
-            <h1 class="panel-title" data-i18n="vsHubTitle">Multiplayer</h1>
+            <h2 class="panel-title" data-i18n="vsHubTitle">Multiplayer</h2>
             <p class="panel-subtitle" data-i18n="vsHubSubtitle">Duel Ranked 1v1, bikin room bareng teman, atau latihan lawan bot.</p>
 
             <div class="seg-group vs-subtabs" id="vsSubTabs">
@@ -317,7 +320,7 @@
 
             <div id="vsProfileStrip" class="vs-profile-strip">
               <div class="profile-avatar-picker" id="avatarPicker"></div>
-              <input id="vsNicknameInput" class="profile-name-input" type="text" maxlength="18" autocomplete="off" data-i18n-placeholder="vsNamePlaceholder" placeholder="Nama kamu...">
+              <input id="vsNicknameInput" class="profile-name-input" type="text" maxlength="18" autocomplete="off" aria-label="Your display name" data-i18n-placeholder="vsNamePlaceholder" placeholder="Nama kamu...">
             </div>
           </div>
 
@@ -342,7 +345,7 @@
                   </div>
                   <div class="ranked-progress-wrap">
                     <div class="ranked-progress-track">
-                      <div id="rankedProgressFill" class="ranked-progress-fill" style="width:25%"></div>
+                      <div id="rankedProgressFill" class="ranked-progress-fill" style="transform:scaleX(0.25)"></div>
                     </div>
                     <span id="rankedNextText" class="ranked-next-text mono">17 ELO lagi ke Silver II</span>
                   </div>
@@ -365,7 +368,7 @@
               </div>
             </div>
 
-            <div id="rankedQueueRadar" class="ranked-queue-radar hidden">
+            <div id="rankedQueueRadar" class="ranked-queue-radar hidden" role="status" aria-live="polite">
               <div class="radar-spinner" aria-hidden="true"></div>
               <strong id="rankedQueueTitle" data-i18n="rankedSearchingTitle">Mencari lawan...</strong>
               <p id="rankedQueueSub" class="mono">1 di antrian · ±180 ELO · 0d</p>
@@ -374,7 +377,7 @@
 
             <div id="rankedPlayGrid" class="online-landing-grid">
               <div class="online-box ranked-queue-box">
-                <h2 class="online-box-title" data-i18n="rankedFindMatchBtn">Cari Lawan</h2>
+                <h3 class="online-box-title" data-i18n="rankedFindMatchBtn">Cari Lawan</h3>
                 <p class="online-box-desc" data-i18n="rankedFindMatchDesc">Matchmaking otomatis lawan pemain online ber-ELO setara (7 ronde, 25d).</p>
                 <select id="rankedRegionSelect" class="studio-select" aria-label="Ranked Region">
                   <option value="all" data-i18n="regAll">Semua wilayah</option>
@@ -387,18 +390,18 @@
                   <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
                   <span data-i18n="rankedFindMatchBtn">Cari Lawan</span>
                 </button>
-                <div id="rankedQueueNotice" class="online-status-msg"></div>
+                <div id="rankedQueueNotice" class="online-status-msg" role="status" aria-live="polite"></div>
               </div>
 
               <div class="online-box">
-                <h2 class="online-box-title" data-i18n="rankedDirectTitle">Tantang 1v1</h2>
+                <h3 class="online-box-title" data-i18n="rankedDirectTitle">Tantang 1v1</h3>
                 <p class="online-box-desc" data-i18n="rankedDirectDesc">Buat room Ranked 1v1 atau gabung lawan pakai kode 6 huruf.</p>
                 <button id="rankedCreateDirectBtn" class="btn btn-secondary btn-lg" type="button" data-i18n="rankedCreateCodeBtn">Buat Room Ranked</button>
                 <form id="rankedJoinForm" class="ranked-join-inline">
-                  <input id="rankedJoinInput" class="room-code-input mono" type="text" maxlength="80" autocomplete="off" data-i18n-placeholder="rankedJoinCodePh" placeholder="Kode (mis. R9K2M4)">
+                  <input id="rankedJoinInput" class="room-code-input mono" type="text" maxlength="80" autocomplete="off" aria-label="Ranked room code" data-i18n-placeholder="rankedJoinCodePh" placeholder="Kode (mis. R9K2M4)">
                   <button id="rankedJoinBtn" class="btn btn-primary" type="submit" data-i18n="rankedJoinCodeBtn">Gabung</button>
                 </form>
-                <div id="rankedConnectStatus" class="online-status-msg"></div>
+                <div id="rankedConnectStatus" class="online-status-msg" role="status" aria-live="polite"></div>
               </div>
             </div>
 
@@ -419,7 +422,7 @@
           <!-- TAB 1A: ONLINE CREATE / JOIN (ROOMS) -->
           <div id="onlineLandingBox" class="online-landing-grid hidden">
             <div class="online-box">
-              <h2 class="online-box-title" data-i18n="vsCreateTitle">Buat Room</h2>
+              <h3 class="online-box-title" data-i18n="vsCreateTitle">Buat Room</h3>
               <p class="online-box-desc" data-i18n="vsCreateDesc">Buka room 1v1 atau ramean (sampai 16 orang) lalu undang teman pakai kode.</p>
               <div class="seg-group" id="vsFormatSeg">
                 <button type="button" class="seg-btn active" data-format="duel" data-i18n="vsFormatDuel">1v1</button>
@@ -429,13 +432,13 @@
             </div>
 
             <div class="online-box">
-              <h2 class="online-box-title" data-i18n="vsJoinTitle">Gabung Room</h2>
+              <h3 class="online-box-title" data-i18n="vsJoinTitle">Gabung Room</h3>
               <p class="online-box-desc" data-i18n="vsJoinDesc">Masukkan kode 6 huruf atau tempel link undangan teman.</p>
               <form id="joinOnlineForm" class="join-room-form">
-                <input id="joinCodeInput" class="room-code-input mono" type="text" maxlength="80" autocomplete="off" data-i18n-placeholder="vsJoinPlaceholder" placeholder="Kode room (mis. K7M4P2)">
+                <input id="joinCodeInput" class="room-code-input mono" type="text" maxlength="80" autocomplete="off" aria-label="Room code" data-i18n-placeholder="vsJoinPlaceholder" placeholder="Kode room (mis. K7M4P2)">
                 <button id="joinOnlineRoomBtn" class="btn btn-secondary btn-lg" type="submit" data-i18n="vsJoinBtn">Gabung</button>
               </form>
-              <div id="onlineConnectStatus" class="online-status-msg"></div>
+              <div id="onlineConnectStatus" class="online-status-msg" role="status" aria-live="polite"></div>
             </div>
           </div>
 
@@ -449,7 +452,7 @@
             <div class="lobby-header-bar">
               <div class="lobby-code-block">
                 <span class="lobby-code-label mono" data-i18n="vsLobbyCodeLabel">KODE ROOM</span>
-                <strong id="lobbyCodeDisplay" class="lobby-code-val mono" title="Click to copy code">------</strong>
+                <button id="lobbyCodeDisplay" class="lobby-code-val mono" type="button" aria-label="Copy room code" title="Copy room code">------</button>
               </div>
               <div class="lobby-header-actions">
                 <button id="copyRoomLinkBtn" class="btn btn-primary btn-sm" type="button" data-i18n="vsCopyLink">Salin Link</button>
@@ -460,14 +463,14 @@
 
             <div class="lobby-section">
               <div class="lobby-section-head">
-                <h3 class="section-mini-title" data-i18n="vsPlayersTitle">Pemain</h3>
+                <h2 class="section-mini-title" data-i18n="vsPlayersTitle">Pemain</h2>
                 <span id="lobbyPlayerCount" class="mono-tag">1 / 2</span>
               </div>
               <div id="lobbyPlayersGrid" class="lobby-players-grid"></div>
             </div>
 
             <div id="lobbyRulesSection" class="lobby-section">
-              <h3 class="section-mini-title" data-i18n="vsRulesetLabel">Mode</h3>
+              <h2 class="section-mini-title" data-i18n="vsRulesetLabel">Mode</h2>
               <div id="lobbyRulesetGrid" class="ruleset-grid">
                 <button type="button" class="ruleset-card active" data-ruleset="race">
                   <strong data-i18n="vsRuleRace">Balapan Cepat</strong>
@@ -485,14 +488,14 @@
 
               <div id="lobbyConfigSelectors" class="lobby-config-row">
                 <select id="vsRoundsSelect" class="studio-select" aria-label="Rounds">
-                  <option value="5">5 Ronde</option>
-                  <option value="7">7 Ronde</option>
-                  <option value="10">10 Ronde</option>
+                  <option value="5" data-i18n="rounds5">5 Ronde</option>
+                  <option value="7" data-i18n="rounds7">7 Ronde</option>
+                  <option value="10" data-i18n="rounds10">10 Ronde</option>
                 </select>
                 <select id="vsTimerSelect" class="studio-select" aria-label="Timer">
-                  <option value="20">20s / ronde</option>
-                  <option value="30" selected>30s / ronde</option>
-                  <option value="45">45s / ronde</option>
+                  <option value="20" data-i18n="timer20">20d / ronde</option>
+                  <option value="30" selected data-i18n="timer30">30d / ronde</option>
+                  <option value="45" data-i18n="timer45">45d / ronde</option>
                 </select>
                 <select id="vsRegionSelect" class="studio-select" aria-label="Region">
                   <option value="all" data-i18n="regAll">Semua wilayah</option>
@@ -520,7 +523,7 @@
           <!-- TAB 1C: MATCH FINISHED PODIUM -->
           <div id="vsFinishedBox" class="vs-finished-box hidden">
             <div class="panel-eyebrow">
-              <span id="vsFinishedEyebrow" class="mono-tag">SELESAI</span>
+              <span id="vsFinishedEyebrow" class="mono-tag" data-i18n="vsMatchComplete">SELESAI</span>
               <span id="vsEloDeltaBadge" class="rank-pill mono hidden"></span>
             </div>
             <div id="vsPromotionBanner" class="vs-promotion-banner hidden"></div>
@@ -541,19 +544,19 @@
           <div id="aiRivalBox" class="ai-rival-box hidden">
             <div class="ai-cards-grid" id="aiRivalGrid">
               <button type="button" class="ai-rival-card" data-ai="easy">
-                <span class="ai-avatar">🎧</span>
+                <span class="ai-avatar" aria-hidden="true">🎧</span>
                 <strong>Raka</strong>
                 <span class="mono-tag">920 ELO</span>
                 <p data-i18n="aiEasyDesc">Santai · Biasanya menebak di 2d–8d</p>
               </button>
               <button type="button" class="ai-rival-card active" data-ai="pro">
-                <span class="ai-avatar">🎸</span>
+                <span class="ai-avatar" aria-hidden="true">🎸</span>
                 <strong>Nadia</strong>
                 <span class="mono-tag">1260 ELO</span>
                 <p data-i18n="aiProDesc">Cepat · Sering ketebak di 0,5d–2d</p>
               </button>
               <button type="button" class="ai-rival-card" data-ai="legend">
-                <span class="ai-avatar">🎹</span>
+                <span class="ai-avatar" aria-hidden="true">🎹</span>
                 <strong>Reza</strong>
                 <span class="mono-tag">1620 ELO</span>
                 <p data-i18n="aiLegendDesc">Sangat cepat · Bisa nebak di 0,1d–0,5d</p>
@@ -569,8 +572,8 @@
                 <option value="jpop" data-i18n="regJpop">J-Pop &amp; Anime</option>
               </select>
               <select id="aiRoundsSelect" class="studio-select" aria-label="Practice Rounds">
-                <option value="5" selected>5 Ronde</option>
-                <option value="7">7 Ronde</option>
+                <option value="5" selected data-i18n="rounds5">5 Ronde</option>
+                <option value="7" data-i18n="rounds7">7 Ronde</option>
               </select>
             </div>
 
@@ -598,8 +601,8 @@
                   </div>
                 </div>
                 <div class="form-group">
-                  <label class="field-label" data-i18n="regAll">Wilayah</label>
-                  <select id="partyRegionSelect" class="studio-select">
+                  <label class="field-label" for="partyRegionSelect" data-i18n="regionLabel">Wilayah</label>
+                  <select id="partyRegionSelect" class="studio-select" aria-label="Region">
                     <option value="all" data-i18n="regAll">Semua wilayah</option>
                     <option value="indonesia" data-i18n="regIndonesia">Indonesia</option>
                     <option value="global" data-i18n="regGlobal">Global</option>
@@ -634,25 +637,25 @@
 
       <!-- ============ VIEW: CORE GAMEPLAY STAGE ============ -->
       <section id="playView" class="play-stage" aria-label="Music Quiz Game">
-        <!-- ULTRA-CLEAN SINGLE-ROW FLOATING STAGE BAR (Replaces cluttered 3-row dropdowns!) -->
+        <!-- ULTRA-CLEAN SINGLE-ROW FLOATING STAGE BAR -->
         <div id="filterSection" class="stage-toolbar">
           <button id="openFilterModalBtn" class="toolbar-pill toolbar-filter-trigger" type="button">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
             <span id="activeFilterSummary">Filter &amp; Mix</span>
-            <span id="poolCountBadge" class="toolbar-count mono">494 lagu</span>
+            <span id="poolCountBadge" class="toolbar-count mono">494+ lagu</span>
           </button>
 
           <div class="toolbar-right-group">
             <button id="clearFiltersBtn" class="toolbar-pill toolbar-clear hidden" type="button" data-i18n="clearFilters">Reset</button>
 
             <button id="openCustomArtistBtn" class="toolbar-pill toolbar-accent" type="button">
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-              <span data-i18n="artistCustomBtn">Artis Bebas...</span>
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              <span data-i18n="artistCustomBtn">Cari Artis</span>
             </button>
 
             <button id="rerollBtn" class="toolbar-pill" type="button" title="New song">
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
-              <span data-i18n="newSong">Acak Baru</span>
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+              <span data-i18n="newSong">Ganti Lagu</span>
             </button>
           </div>
         </div>
@@ -669,7 +672,7 @@
               <span data-i18n="kmodeShareBtn">Bagikan</span>
             </button>
             <button id="kmodeRerollBtn" class="toolbar-pill" type="button">
-              <span data-i18n="newSong">Acak Baru</span>
+              <span data-i18n="newSong">Ganti Lagu</span>
             </button>
             <button id="kmodeSwitchPlaylistBtn" class="toolbar-pill" type="button">
               <span data-i18n="kmodeActiveSwitch">Ganti Playlist</span>
@@ -679,18 +682,18 @@
 
         <!-- Empty Pool Recovery State -->
         <div id="emptyPoolCard" class="console-card empty-card hidden">
-          <h2 data-i18n="noSongsTitle">Tidak ada lagu yang cocok dengan filter ini</h2>
-          <p data-i18n="noSongsDesc">Longgarkan pilihan era/genre, atau pakai fitur Artis Bebas untuk mencari musisi apa saja.</p>
+          <h2 data-i18n="noSongsTitle">Belum ada lagu yang cocok</h2>
+          <p data-i18n="noSongsDesc">Coba klik Tambah Lagu atau longgarkan filter yang dipilih.</p>
           <div class="action-row">
             <button id="emptyClearBtn" class="btn btn-primary" type="button" data-i18n="tryAllRegions">Tampilkan semua lagu</button>
-            <button id="emptyArtistBtn" class="btn btn-secondary" type="button" data-i18n="artistCustomBtn">Artis Bebas...</button>
+            <button id="emptyArtistBtn" class="btn btn-secondary" type="button" data-i18n="artistCustomBtn">Cari Artis</button>
           </div>
         </div>
 
         <!-- MAIN FLOATING LIQUID GLASS ACOUSTIC CONSOLE -->
         <div id="gameConsole" class="console-card game-console">
           <!-- Synchronized Audio-Preload & 3-2-1 Countdown Overlay -->
-          <div id="vsOverlay" class="vs-overlay hidden">
+          <div id="vsOverlay" class="vs-overlay hidden" role="status" aria-live="assertive">
             <span id="vsOverlayTag" class="mono-tag">ROUND 1 / 5</span>
             <div id="vsOverlayBig" class="vs-overlay-big mono">3</div>
             <p id="vsOverlaySub" class="vs-overlay-sub">Menyelaraskan audio semua pemain...</p>
@@ -699,7 +702,7 @@
           <!-- LIVE VERSUS HEAD-TO-HEAD DUEL BAR -->
           <div id="vsDuelBar" class="vs-duel-bar hidden">
             <div class="duel-side duel-left">
-              <span id="duelMeAvatar" class="duel-avatar">🎧</span>
+              <span id="duelMeAvatar" class="duel-avatar" aria-hidden="true">🎧</span>
               <div class="duel-info">
                 <strong id="duelMeName">You</strong>
                 <span id="duelMeStatus" class="duel-status">0,1d</span>
@@ -710,7 +713,7 @@
             <div class="duel-center">
               <div id="vsClockPill" class="vs-clock-pill mono">30s</div>
               <div class="duel-tug-track">
-                <div id="duelTugFill" class="duel-tug-fill" style="width:50%"></div>
+                <div id="duelTugFill" class="duel-tug-fill" style="transform:scaleX(0.5)"></div>
               </div>
             </div>
 
@@ -720,7 +723,7 @@
                 <strong id="duelOppName">Opponent</strong>
                 <span id="duelOppStatus" class="duel-status">0,1d</span>
               </div>
-              <span id="duelOppAvatar" class="duel-avatar">⚡</span>
+              <span id="duelOppAvatar" class="duel-avatar" aria-hidden="true">⚡</span>
             </div>
           </div>
 
@@ -733,7 +736,7 @@
             <div id="vsRosterStrip" class="vs-roster-strip"></div>
           </div>
 
-          <div id="vsAlertStrip" class="vs-alert-strip hidden"></div>
+          <div id="vsAlertStrip" class="vs-alert-strip hidden" role="alert" aria-live="assertive"></div>
 
           <!-- Minimal Glass Console HUD -->
           <div class="hud-bar">
@@ -750,8 +753,8 @@
             <div id="hudPartyPlayer" class="hud-party-pill hidden"></div>
 
             <div class="hud-right">
-              <div class="hud-stat">
-                <span class="hud-stat-label" id="hudPrimaryLabel" data-i18n="streakLabel">Beruntun</span>
+              <div id="hudStreakStat" class="hud-stat" data-streak-tier="none">
+                <span class="hud-stat-label" id="hudPrimaryLabel" data-i18n="streakLabel">Streak</span>
                 <strong id="hudPrimaryVal" class="hud-stat-val mono">0</strong>
               </div>
               <div class="hud-stat score-stat-wrap">
@@ -765,7 +768,7 @@
 
           <!-- Centerpiece: Liquid Glass Magnetic Sonic Disc + 120Hz+ Harmonic Canvas -->
           <div id="stageCenter" class="stage-center">
-            <h1 id="stageHeadline" class="stage-headline" data-i18n="brandTagline">Tebak lagu mulai dari 0,1 detik.</h1>
+            <h2 id="stageHeadline" class="stage-headline" data-i18n="brandTagline">Tebak lagu dari 0,1 detik.</h2>
 
             <div class="disc-stage">
               <canvas id="radialCanvas" class="radial-canvas" width="300" height="300" aria-hidden="true"></canvas>
@@ -773,17 +776,19 @@
               <button id="playDiscBtn" class="play-disc" type="button" aria-label="Play audio clue">
                 <span class="disc-ring-sheen" aria-hidden="true"></span>
                 <span class="disc-core">
-                  <svg id="playIconSvg" class="disc-icon" viewBox="0 0 24 24" width="34" height="34" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>
-                  <svg id="stopIconSvg" class="disc-icon hidden" viewBox="0 0 24 24" width="28" height="28" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="3"/></svg>
+                  <svg id="playIconSvg" class="disc-icon" viewBox="0 0 24 24" width="34" height="34" fill="currentColor" aria-hidden="true"><polygon points="6,4 20,12 6,20"/></svg>
+                  <svg id="stopIconSvg" class="disc-icon hidden" viewBox="0 0 24 24" width="28" height="28" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="3"/></svg>
                   <span id="discSpinner" class="disc-spinner hidden" aria-hidden="true"></span>
                 </span>
                 <span id="discDurationTag" class="disc-duration mono">0,1d</span>
               </button>
 
-              <!-- Revealed Album Artwork + Glossy Spinning Vinyl (3D Tilt!) -->
+              <!-- Revealed Album Artwork + Pause-Safe Spinning Vinyl (3D Tilt + Dynamic Color!) -->
               <div id="revealArtworkWrap" class="reveal-artwork-wrap hidden">
                 <div class="vinyl-disc" aria-hidden="true">
-                  <span class="vinyl-label"></span>
+                  <div class="vinyl-disc-rotor">
+                    <span class="vinyl-label"></span>
+                  </div>
                 </div>
                 <img id="revealArtworkImg" class="reveal-artwork-img" alt="Album Cover" crossorigin="anonymous">
               </div>
@@ -795,9 +800,9 @@
             </div>
           </div>
 
-          <!-- Hardware-Accelerated High-DPI Canvas Waveform Timeline (Zero DOM Thrashing!) -->
+          <!-- Hardware-Accelerated High-DPI Canvas Waveform Timeline (Interactive Click-to-Seek!) -->
           <div id="timelineWrap" class="timeline-wrap">
-            <div id="waveformTrack" class="waveform-track" role="progressbar" aria-valuemin="0" aria-valuemax="15" aria-valuenow="0.1">
+            <div id="waveformTrack" class="waveform-track" role="progressbar" tabindex="0" aria-label="Audio clue timeline" aria-valuemin="0" aria-valuemax="15" aria-valuenow="0.1">
               <canvas id="waveformCanvas" class="waveform-canvas"></canvas>
             </div>
             <div id="stageAxis" class="stage-axis"></div>
@@ -806,7 +811,7 @@
           <!-- Sleek Glass Playback Controls Strip -->
           <div id="playbackStrip" class="playback-strip">
             <button id="replayBtn" class="mini-ctrl-btn" type="button" title="Replay (R)">
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
               <span data-i18n="replayBtn">Ulang</span>
               <kbd class="kbd-hint">R</kbd>
             </button>
@@ -818,8 +823,8 @@
 
             <div class="volume-mini">
               <button id="muteToggleBtn" class="vol-icon-btn" type="button" aria-label="Mute toggle">
-                <svg id="volIconOn" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
-                <svg id="volIconOff" class="hidden" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
+                <svg id="volIconOn" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+                <svg id="volIconOff" class="hidden" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
               </button>
               <input id="quickVolumeSlider" class="studio-slider" type="range" min="0" max="1" step="0.01" value="0.82" aria-label="Volume">
             </div>
@@ -829,24 +834,27 @@
           <div id="guessTrail" class="guess-trail" aria-live="polite"></div>
 
           <!-- Online Waiting Lock Banner -->
-          <div id="vsWaitingBanner" class="vs-waiting-banner hidden"></div>
+          <div id="vsWaitingBanner" class="vs-waiting-banner hidden" role="status" aria-live="polite"></div>
 
           <!-- Frosted Search & Action Area -->
           <div id="guessArea" class="guess-area">
             <div class="search-wrap">
-              <div class="search-input-box">
-                <svg class="search-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+              <div id="searchInputBox" class="search-input-box">
+                <svg class="search-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
                 <input
                   id="guessInput"
                   type="text"
+                  role="combobox"
                   autocomplete="off"
                   spellcheck="false"
                   data-i18n-placeholder="searchPlaceholder"
-                  placeholder="Ketik judul lagu atau nama artis..."
+                  placeholder="Ketik judul lagu atau artis..."
                   aria-label="Search song title"
                   aria-autocomplete="list"
+                  aria-expanded="false"
                   aria-controls="suggestionsList"
                 >
+                <kbd id="searchKbdHint" class="kbd-hint search-kbd-hint" aria-hidden="true">/</kbd>
                 <button id="clearSearchBtn" class="clear-input-btn hidden" type="button" aria-label="Clear search">&times;</button>
               </div>
               <ul id="suggestionsList" class="suggestions-list hidden" role="listbox"></ul>
@@ -854,18 +862,18 @@
 
             <div class="guess-actions-row">
               <button id="skipBtn" class="btn btn-secondary" type="button">
-                <span id="skipBtnText">Lewati → 0,5d</span>
+                <span id="skipBtnText">Lewati ke 0,5d</span>
               </button>
               <button id="submitGuessBtn" class="btn btn-primary" type="button" disabled>
                 <span data-i18n="submitGuess">Tebak</span>
               </button>
             </div>
 
-            <p id="roundPromptHint" class="prompt-hint" data-i18n="pressPlayPrompt">Tekan Putar (Spasi), atau langsung ketik judul lagu untuk menebak.</p>
+            <p id="roundPromptHint" class="prompt-hint" data-i18n="pressPlayPrompt">Tekan Spasi untuk putar, atau / untuk cari &amp; tebak.</p>
           </div>
 
           <!-- Post-Round Reveal Area -->
-          <div id="revealArea" class="reveal-area hidden">
+          <div id="revealArea" class="reveal-area hidden" role="status" aria-live="polite">
             <div class="reveal-verdict">
               <span id="revealVerdictBadge" class="verdict-badge"></span>
               <span id="revealPointsPill" class="points-pill mono"></span>
@@ -883,11 +891,11 @@
             <!-- Full 30s Preview Player Scrubber -->
             <div class="full-preview-player">
               <button id="fullPreviewPlayBtn" class="btn btn-secondary btn-sm" type="button">
-                <svg id="fpPlaySvg" viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>
-                <svg id="fpPauseSvg" class="hidden" viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+                <svg id="fpPlaySvg" viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><polygon points="6,4 20,12 6,20"/></svg>
+                <svg id="fpPauseSvg" class="hidden" viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
                 <span id="fullPreviewLabel" data-i18n="playFullPreview">Putar preview 30 detik</span>
               </button>
-              <div id="fullPreviewScrub" class="fp-scrub" title="Seek 30s preview">
+              <div id="fullPreviewScrub" class="fp-scrub" role="slider" tabindex="0" aria-label="Seek 30 second preview" aria-valuemin="0" aria-valuemax="30" aria-valuenow="0" title="Seek 30s preview">
                 <div id="fpProgressFill" class="fp-fill"></div>
               </div>
               <span id="fpTimeLabel" class="fp-time mono">0:00 / 0:30</span>
@@ -896,20 +904,20 @@
             <div class="reveal-actions">
               <button id="nextSongBtn" class="btn btn-primary btn-lg" type="button">
                 <span id="nextSongBtnText" data-i18n="nextSong">Lagu berikutnya</span>
-                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
               </button>
 
               <div id="revealSecondaryActions" class="reveal-secondary-actions">
                 <button id="challengeFriendBtn" class="btn btn-secondary btn-sm" type="button">
-                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
                   <span data-i18n="challengeFriend">Tantang teman</span>
                 </button>
                 <button id="shareResultBtn" class="btn btn-secondary btn-sm" type="button">
-                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
                   <span data-i18n="shareResult">Bagikan hasil</span>
                 </button>
                 <button id="downloadCardBtn" class="btn btn-secondary btn-sm" type="button">
-                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                   <span data-i18n="downloadCard">Simpan kartu</span>
                 </button>
               </div>
@@ -923,12 +931,12 @@
           </div>
 
           <!-- Live Online Reaction Bar -->
-          <div id="vsReactionBar" class="vs-reaction-bar hidden">
-            <button type="button" class="react-btn" data-react="🔥">🔥</button>
-            <button type="button" class="react-btn" data-react="⚡">⚡</button>
-            <button type="button" class="react-btn" data-react="😱">😱</button>
-            <button type="button" class="react-btn" data-react="💀">💀</button>
-            <button type="button" class="react-btn" data-react="👏">👏</button>
+          <div id="vsReactionBar" class="vs-reaction-bar hidden" role="group" aria-label="Quick reactions">
+            <button type="button" class="react-btn" data-react="🔥" aria-label="React fire">🔥</button>
+            <button type="button" class="react-btn" data-react="⚡" aria-label="React lightning">⚡</button>
+            <button type="button" class="react-btn" data-react="😱" aria-label="React shocked">😱</button>
+            <button type="button" class="react-btn" data-react="💀" aria-label="React skull">💀</button>
+            <button type="button" class="react-btn" data-react="👏" aria-label="React clap">👏</button>
           </div>
         </div>
       </section>
@@ -940,7 +948,7 @@
   </div>
 
   <!-- ============ MODAL: FILTER & MIX ============ -->
-  <div id="filterModal" class="modal-backdrop hidden" aria-hidden="true">
+  <div id="filterModal" class="modal-backdrop" aria-hidden="true" inert>
     <div class="modal-dialog filter-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="filterModalHeading">
       <div class="modal-header">
         <div>
@@ -1021,17 +1029,17 @@
             </select>
           </div>
         </div>
+      </div>
 
-        <div class="filter-modal-footer">
-          <button id="modalResetFiltersBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="clearFilters">Reset</button>
-          <button id="applyFilterModalBtn" class="btn btn-primary btn-sm" type="button" data-i18n="close">Selesai</button>
-        </div>
+      <div class="filter-modal-footer modal-pinned-footer">
+        <button id="modalResetFiltersBtn" class="btn btn-ghost btn-sm" type="button" data-i18n="clearFilters">Reset</button>
+        <button id="applyFilterModalBtn" class="btn btn-primary btn-sm" type="button" data-i18n="close">Selesai</button>
       </div>
     </div>
   </div>
 
   <!-- ============ SLIDE-OVER DRAWER: SETTINGS ============ -->
-  <div id="settingsBackdrop" class="modal-backdrop hidden" aria-hidden="true">
+  <div id="settingsBackdrop" class="modal-backdrop" aria-hidden="true" inert>
     <aside class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="settingsHeading">
       <div class="modal-header">
         <h2 id="settingsHeading" data-i18n="settingsTitle">Pengaturan</h2>
@@ -1056,7 +1064,7 @@
           <div class="setting-row">
             <div class="setting-label" data-i18n="volumeLabel">Volume</div>
             <div class="slider-readout">
-              <input id="settingsVolumeSlider" class="studio-slider" type="range" min="0" max="1" step="0.01" value="0.82">
+              <input id="settingsVolumeSlider" class="studio-slider" type="range" min="0" max="1" step="0.01" value="0.82" aria-label="Master Volume">
               <span id="settingsVolumeVal" class="mono">82%</span>
             </div>
           </div>
@@ -1143,7 +1151,7 @@
   </div>
 
   <!-- ============ MODAL: PLAY BY ARTIST OR TOPIC ============ -->
-  <div id="customArtistModal" class="modal-backdrop hidden" aria-hidden="true">
+  <div id="customArtistModal" class="modal-backdrop" aria-hidden="true" inert>
     <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="customArtistHeading">
       <div class="modal-header">
         <h2 id="customArtistHeading" data-i18n="artistCustomTitle">Main per Artis atau Topik</h2>
@@ -1152,10 +1160,10 @@
       <div class="modal-body">
         <p class="modal-desc" data-i18n="artistCustomDesc">Ketik nama musisi, band, OST anime, atau mood untuk main dari katalog Apple Music.</p>
         <form id="customArtistForm" class="custom-artist-form">
-          <input id="customArtistInput" type="text" autocomplete="off" data-i18n-placeholder="artistCustomPlaceholder" placeholder="Mis. Raisa, Studio Ghibli, YOASOBI, Coldplay...">
+          <input id="customArtistInput" type="text" autocomplete="off" aria-label="Artist or topic" data-i18n-placeholder="artistCustomPlaceholder" placeholder="Mis. Raisa, Studio Ghibli, YOASOBI, Coldplay...">
           <button id="customArtistSubmitBtn" class="btn btn-primary" type="submit" data-i18n="artistGoBtn">Mainkan</button>
         </form>
-        <div id="customArtistStatus" class="custom-artist-status"></div>
+        <div id="customArtistStatus" class="custom-artist-status" role="status" aria-live="polite"></div>
         <div class="quick-artist-chips" id="quickArtistChips">
           <button type="button" class="chip-btn" data-artist="Nadin Amizah">Nadin Amizah</button>
           <button type="button" class="chip-btn" data-artist="Bernadya">Bernadya</button>
@@ -1173,7 +1181,7 @@
   </div>
 
   <!-- ============ MODAL: KMODE PLAYLIST STUDIO (BUILD + MULTI-PLATFORM IMPORT) ============ -->
-  <div id="kmodeEditorModal" class="modal-backdrop hidden" aria-hidden="true">
+  <div id="kmodeEditorModal" class="modal-backdrop" aria-hidden="true" inert>
     <div class="modal-dialog kmode-studio-dialog" role="dialog" aria-modal="true" aria-labelledby="kmodeStudioHeading">
       <div class="modal-header">
         <div>
@@ -1192,6 +1200,7 @@
             type="text"
             maxlength="48"
             autocomplete="off"
+            aria-label="Playlist name"
             data-i18n-placeholder="kmodeNamePlaceholder"
             placeholder="Nama playlist (mis. Galau Malam)..."
           >
@@ -1210,6 +1219,7 @@
               type="text"
               autocomplete="off"
               spellcheck="false"
+              aria-label="Search songs to add"
               data-i18n-placeholder="kmodeSearchPlaceholder"
               placeholder="Cari judul lagu, artis, atau album..."
             >
@@ -1228,6 +1238,7 @@
               type="text"
               autocomplete="off"
               spellcheck="false"
+              aria-label="Playlist or song link"
               data-i18n-placeholder="kmodeLinkPlaceholder"
               placeholder="Tempel link playlist Deezer, album/lagu Apple Music, link Spotify/YouTube..."
             >
@@ -1239,8 +1250,8 @@
 
         <!-- TAB 3: Text List + Drag-and-Drop File (.csv / .txt / .m3u / .json) -->
         <div id="kmodeTabText" class="kmode-tab-pane hidden">
-          <label id="kmodeDropzone" class="kmode-dropzone">
-            <input id="kmodeFileInput" type="file" accept=".csv,.txt,.m3u,.m3u8,.tsv,.json" class="hidden">
+          <label id="kmodeDropzone" class="kmode-dropzone" tabindex="0" role="button" aria-label="Upload CSV, TXT, M3U, or JSON playlist file">
+            <input id="kmodeFileInput" type="file" accept=".csv,.txt,.m3u,.m3u8,.tsv,.json" class="sr-only">
             <strong data-i18n="kmodeDropTitle">Tarik file .csv, .txt, .m3u, atau .json ke sini</strong>
             <span data-i18n="kmodeDropSub">Mendukung CSV Exportify Spotify, export Apple Music, TuneMyMusic, Soundiiz &amp; backup JSON KMode.</span>
           </label>
@@ -1249,6 +1260,7 @@
             class="kmode-paste-area"
             rows="4"
             spellcheck="false"
+            aria-label="Paste track list or links"
             data-i18n-placeholder="kmodePastePlaceholder"
             placeholder="Atau tempel daftar lagu (1 lagu per baris) atau link Spotify / YouTube / Apple Music..."
           ></textarea>
@@ -1258,13 +1270,13 @@
         </div>
 
         <!-- Live Import Progress Bar -->
-        <div id="kmodeImportProgress" class="kmode-progress-box hidden">
+        <div id="kmodeImportProgress" class="kmode-progress-box hidden" role="status" aria-live="polite">
           <div class="kmode-progress-head">
             <span id="kmodeProgressText" class="mono">Matching 0 / 0...</span>
             <button id="kmodeCancelImportBtn" class="text-btn danger" type="button" data-i18n="kmodeCancelImport">Batal</button>
           </div>
           <div class="kmode-progress-track">
-            <div id="kmodeProgressFill" class="kmode-progress-fill" style="width:0%"></div>
+            <div id="kmodeProgressFill" class="kmode-progress-fill" style="transform:scaleX(0)"></div>
           </div>
         </div>
 
@@ -1276,18 +1288,18 @@
           </div>
           <div id="kmodeDraftList" class="kmode-draft-list"></div>
         </div>
+      </div>
 
-        <!-- Studio Footer Actions -->
-        <div class="filter-modal-footer kmode-studio-footer">
-          <button id="kmodeSaveOnlyBtn" class="btn btn-secondary btn-sm" type="button" data-i18n="kmodeSaveOnly">Simpan</button>
-          <button id="kmodeSaveAndPlayBtn" class="btn btn-primary btn-sm" type="button" data-i18n="kmodeSaveAndPlay">Simpan &amp; Mainkan KMode</button>
-        </div>
+      <!-- Studio Pinned Footer Actions -->
+      <div class="filter-modal-footer kmode-studio-footer modal-pinned-footer">
+        <button id="kmodeSaveOnlyBtn" class="btn btn-secondary btn-sm" type="button" data-i18n="kmodeSaveOnly">Simpan</button>
+        <button id="kmodeSaveAndPlayBtn" class="btn btn-primary btn-sm" type="button" data-i18n="kmodeSaveAndPlay">Simpan &amp; Mainkan KMode</button>
       </div>
     </div>
   </div>
 
   <!-- ============ MODAL: ACCOUNT ============ -->
-  <div id="accountModal" class="modal-backdrop hidden" aria-hidden="true">
+  <div id="accountModal" class="modal-backdrop" aria-hidden="true" inert>
     <div class="modal-dialog account-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="accountHeading">
       <div class="modal-header">
         <div>
@@ -1314,6 +1326,7 @@
               maxlength="18"
               autocomplete="username"
               spellcheck="false"
+              aria-label="Username"
               data-i18n-placeholder="accUserPlaceholder"
               placeholder="Username"
             >
@@ -1323,6 +1336,7 @@
               type="password"
               maxlength="72"
               autocomplete="current-password"
+              aria-label="Password"
               data-i18n-placeholder="accPassPlaceholder"
               placeholder="Password (min. 6 karakter)"
             >
@@ -1332,7 +1346,7 @@
               <div id="accAvatarPicker" class="profile-avatar-picker"></div>
             </div>
 
-            <div id="accAuthStatus" class="online-status-msg"></div>
+            <div id="accAuthStatus" class="online-status-msg" role="status" aria-live="polite"></div>
 
             <button id="accAuthSubmitBtn" class="btn btn-primary btn-lg" type="submit" data-i18n="accSubmitLogin">Masuk</button>
           </form>
@@ -1340,7 +1354,7 @@
 
         <div id="accProfileView" class="acc-profile-view hidden">
           <div class="acc-profile-hero">
-            <span id="accProfAvatar" class="acc-prof-avatar">🎧</span>
+            <span id="accProfAvatar" class="acc-prof-avatar" aria-hidden="true">🎧</span>
             <div class="acc-prof-info">
               <strong id="accProfUsername">@username</strong>
               <span id="accProfRankLine" class="mono">◆ Silver III · 1,000 ELO</span>
@@ -1369,6 +1383,7 @@
               type="url"
               autocomplete="off"
               spellcheck="false"
+              aria-label="Supabase Project URL"
               data-i18n-placeholder="accCloudUrlPh"
               placeholder="Project URL (https://xxx.supabase.co)"
             >
@@ -1378,10 +1393,11 @@
               type="text"
               autocomplete="off"
               spellcheck="false"
+              aria-label="Supabase Publishable or Anon Key"
               data-i18n-placeholder="accCloudKeyPh"
               placeholder="Publishable / Anon Key"
             >
-            <div id="accCloudStatus" class="online-status-msg"></div>
+            <div id="accCloudStatus" class="online-status-msg" role="status" aria-live="polite"></div>
             <div class="acc-profile-actions">
               <button id="accCloudSaveBtn" class="btn btn-primary btn-sm" type="submit" data-i18n="accCloudSaveBtn">Hubungkan</button>
               <button id="accCloudDisconnectBtn" class="btn btn-ghost btn-sm hidden" type="button" data-i18n="accCloudDisconnectBtn">Mode Lokal</button>
@@ -1393,7 +1409,7 @@
   </div>
 
   <!-- ============ MODAL: STATS ============ -->
-  <div id="statsModal" class="modal-backdrop hidden" aria-hidden="true">
+  <div id="statsModal" class="modal-backdrop" aria-hidden="true" inert>
     <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="statsHeading">
       <div class="modal-header">
         <h2 id="statsHeading" data-i18n="statsTitle">Statistik</h2>
@@ -1452,7 +1468,7 @@
   </div>
 
   <!-- ============ MODAL: HOW TO PLAY ============ -->
-  <div id="helpModal" class="modal-backdrop hidden" aria-hidden="true">
+  <div id="helpModal" class="modal-backdrop" aria-hidden="true" inert>
     <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="helpHeading">
       <div class="modal-header">
         <h2 id="helpHeading" data-i18n="helpTitle">Cara Main</h2>
@@ -1478,6 +1494,8 @@
             <div><kbd>Space</kbd> <span data-i18n="helpKeySpace">Putar / Jeda</span></div>
             <div><kbd>R</kbd> <span data-i18n="helpKeyR">Ulangi cuplikan</span></div>
             <div><kbd>S</kbd> <span data-i18n="helpKeyS">Lewati cuplikan</span></div>
+            <div><kbd>/</kbd> <span data-i18n="helpKeySlash">Fokus pencarian</span></div>
+            <div><kbd>↑↓</kbd> <span data-i18n="helpKeyArrows">Pilih saran</span></div>
             <div><kbd>Enter</kbd> <span data-i18n="helpKeyEnter">Tebak / Lanjut</span></div>
           </div>
         </div>
